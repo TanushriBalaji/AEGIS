@@ -27,3 +27,9 @@ htmlcov/
 *.log
 .DS_Store
 Thumbs.db
+
+# Test artifacts
+backend/aegis_test
+*.sqlite
+*.sqlite3
+*.db
