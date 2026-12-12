@@ -1,5 +1,18 @@
 import os
 
+# Preserve live environment URLs (e.g., inside Docker for integration/e2e tests)
+# before overriding os.environ with safe dummy defaults for unit tests.
+if "_AEGIS_ORIG_DATABASE_URL" not in os.environ and "DATABASE_URL" in os.environ:
+    os.environ["_AEGIS_ORIG_DATABASE_URL"] = os.environ["DATABASE_URL"]
+if "_AEGIS_ORIG_RABBITMQ_URL" not in os.environ and "RABBITMQ_URL" in os.environ:
+    os.environ["_AEGIS_ORIG_RABBITMQ_URL"] = os.environ["RABBITMQ_URL"]
+if "_AEGIS_ORIG_JWT_SECRET_KEY" not in os.environ and "JWT_SECRET_KEY" in os.environ:
+    os.environ["_AEGIS_ORIG_JWT_SECRET_KEY"] = os.environ["JWT_SECRET_KEY"]
+if "_AEGIS_ORIG_DEMO_API_KEY" not in os.environ and "DEMO_APP_INGEST_API_KEY" in os.environ:
+    os.environ["_AEGIS_ORIG_DEMO_API_KEY"] = os.environ["DEMO_APP_INGEST_API_KEY"]
+if "_AEGIS_ORIG_APP_ENV" not in os.environ and "APP_ENV" in os.environ:
+    os.environ["_AEGIS_ORIG_APP_ENV"] = os.environ["APP_ENV"]
+
 # Configure safe dummy environment variables before importing the application.
 os.environ["APP_NAME"] = "AEGIS"
 os.environ["APP_ENV"] = "test"
@@ -8,6 +21,11 @@ os.environ["DATABASE_URL"] = "sqlite+pysqlite:///:memory:"
 os.environ["JWT_SECRET_KEY"] = "test-only-jwt-secret-key-with-sufficient-length-32+"
 os.environ["JWT_ALGORITHM"] = "HS256"
 os.environ["ACCESS_TOKEN_EXPIRE_MINUTES"] = "30"
+os.environ["RABBITMQ_USER"] = "test_mq_user"
+os.environ["RABBITMQ_PASSWORD"] = "test_mq_password_placeholder"
+os.environ["RABBITMQ_VHOST"] = "aegis_test"
+os.environ["RABBITMQ_URL"] = "amqp://test_mq_user:test_mq_password_placeholder@localhost:5672/aegis_test"
+os.environ["OTEL_ENABLED"] = "false"
 
 from collections.abc import Generator  # noqa: E402
 
@@ -20,7 +38,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 from app.database.base import Base  # noqa: E402
 from app.database.connection import get_db  # noqa: E402
 from app.main import app  # noqa: E402
-from app.models import User  # noqa: E402, F401
+from app.models import IngestionClient, TelemetryEvent, User  # noqa: E402, F401
 
 test_engine = create_engine(
     "sqlite+pysqlite:///:memory:",
@@ -33,6 +51,11 @@ TestingSessionLocal = sessionmaker(
     expire_on_commit=False,
     class_=Session,
 )
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
 
 
 @pytest.fixture
