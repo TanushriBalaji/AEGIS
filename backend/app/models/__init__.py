@@ -1,5 +1,51 @@
+from app.models.detection import (
+    CorrelationConfidence,
+    CriticalityTier,
+    DetectionRule,
+    DetectionRuleVersion,
+    DetectionWorkerStatus,
+    DetectorType,
+    DependencyKind,
+    HistoryActorType,
+    Incident,
+    IncidentCorrelation,
+    IncidentEvent,
+    IncidentHistory,
+    IncidentLink,
+    IncidentSeverity,
+    IncidentSignal,
+    IncidentStatus,
+    MetricBucket,
+    MetricExceptionCount,
+    ServiceDependency,
+    ServiceRegistry,
+)
 from app.models.ingestion_client import IngestionClient
 from app.models.telemetry_event import TelemetryEvent
 from app.models.user import User
 
-__all__ = ["IngestionClient", "TelemetryEvent", "User"]
+__all__ = [
+    "CorrelationConfidence",
+    "CriticalityTier",
+    "DetectionRule",
+    "DetectionRuleVersion",
+    "DetectionWorkerStatus",
+    "DetectorType",
+    "DependencyKind",
+    "HistoryActorType",
+    "Incident",
+    "IncidentCorrelation",
+    "IncidentEvent",
+    "IncidentHistory",
+    "IncidentLink",
+    "IncidentSeverity",
+    "IncidentSignal",
+    "IncidentStatus",
+    "IngestionClient",
+    "MetricBucket",
+    "MetricExceptionCount",
+    "ServiceDependency",
+    "ServiceRegistry",
+    "TelemetryEvent",
+    "User",
+]

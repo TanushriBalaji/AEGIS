@@ -13,10 +13,13 @@ from app.processing.pipeline import SanitizedEvent
 def insert_event_idempotent(
     db: Session,
     event: SanitizedEvent,
+    *,
+    commit: bool = True,
 ) -> tuple[bool, TelemetryEvent | None]:
     """Insert a sanitized telemetry event idempotently using ON CONFLICT (event_id) DO NOTHING.
 
     Returns (inserted, persisted_row). When the event_id already exists, returns (False, None).
+    Set commit=False when the caller must commit this insert with derived writes.
     """
     dialect_name = db.bind.dialect.name if db.bind is not None else "postgresql"
     insert_fn = sqlite_insert if dialect_name == "sqlite" else pg_insert
@@ -53,7 +56,8 @@ def insert_event_idempotent(
         .returning(TelemetryEvent.id)
     )
     inserted_id = db.execute(stmt).scalar_one_or_none()
-    db.commit()
+    if commit:
+        db.commit()
 
     if inserted_id is None:
         return False, None

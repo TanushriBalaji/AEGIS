@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -84,10 +85,35 @@ def normalize_exception_type(raw_exception: str | None) -> str | None:
     return cleaned or None
 
 
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_]")
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _sanitize_text(value: str) -> str:
+    cleaned = _ANSI_ESCAPE_RE.sub("", value)
+    cleaned = _CONTROL_CHAR_RE.sub("", cleaned)
+    return cleaned.strip()
+
+
+def _sanitize_metadata_value(value: Any, *, depth: int = 0) -> Any:
+    if depth > 8:
+        return value
+    if isinstance(value, str):
+        return _CONTROL_CHAR_RE.sub("", _ANSI_ESCAPE_RE.sub("", value))
+    if isinstance(value, list):
+        return [_sanitize_metadata_value(item, depth=depth + 1) for item in value]
+    if isinstance(value, dict):
+        return {
+            _CONTROL_CHAR_RE.sub("", _ANSI_ESCAPE_RE.sub("", str(k))): _sanitize_metadata_value(v, depth=depth + 1)
+            for k, v in value.items()
+        }
+    return value
+
+
 def _clean_optional_str(value: str | None) -> str | None:
     if value is None:
         return None
-    cleaned = value.strip()
+    cleaned = _sanitize_text(value)
     return cleaned if cleaned else None
 
 
@@ -123,16 +149,16 @@ def normalize_event(
         service_name=normalize_service_name(event_in.service_name),
         environment=normalize_environment(event_in.environment),
         severity=normalize_severity(event_in.severity),
-        message=event_in.message.strip(),
+        message=_sanitize_text(event_in.message),
         logger_name=_clean_optional_str(event_in.logger_name),
         event_type=event_type.lower(),
         trace_id=trace_id,
         span_id=span_id,
         correlation_id=_clean_optional_str(event_in.correlation_id),
         request_id=_clean_optional_str(event_in.request_id),
-        exception_type=normalize_exception_type(event_in.exception_type),
-        stack_trace=event_in.stack_trace.strip() if event_in.stack_trace and event_in.stack_trace.strip() else None,
+        exception_type=normalize_exception_type(_clean_optional_str(event_in.exception_type)),
+        stack_trace=_clean_optional_str(event_in.stack_trace),
         source=_clean_optional_str(event_in.source),
-        metadata=dict(event_in.metadata),
+        metadata=_sanitize_metadata_value(dict(event_in.metadata)),
         schema_version=1,
     )

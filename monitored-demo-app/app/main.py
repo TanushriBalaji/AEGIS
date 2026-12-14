@@ -3,13 +3,15 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 import hmac
 import logging
+import time
 import traceback
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request, status
+import httpx
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
-from opentelemetry import trace
+from opentelemetry import propagate, trace
 from opentelemetry.trace import Status, StatusCode
 from pydantic import BaseModel, Field
 
@@ -50,6 +52,21 @@ class SimulateSlowRequestIn(BaseModel):
     marker: str | None = Field(default=None, max_length=128)
 
 
+async def _heartbeat_loop(stop_event: asyncio.Event, service_name: str) -> None:
+    while not stop_event.is_set():
+        logger.info(
+            "Service heartbeat",
+            extra={
+                "event_type": "service.heartbeat",
+                "metadata": {"service_name": service_name},
+            },
+        )
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=30.0)
+        except TimeoutError:
+            pass
+
+
 def _verify_demo_auth_header(request: Request) -> None:
     provided = request.headers.get("x-demo-auth-token", "")
     if not provided or not hmac.compare_digest(provided, _EXPECTED_DEMO_INTERNAL_TOKEN):
@@ -65,6 +82,7 @@ def create_app(
     demo_app_env: str | None = None,
     enable_shipper: bool = True,
     enable_otel: bool | None = None,
+    inventory_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     cfg = load_config(env_override=demo_app_env)
     store = InMemoryStore()
@@ -76,12 +94,16 @@ def create_app(
         ship_min_level=cfg.ship_min_level,
         enable_shipper=enable_shipper,
     )
+    heartbeat_stop = asyncio.Event()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        heartbeat_task = asyncio.create_task(_heartbeat_loop(heartbeat_stop, cfg.service_name))
         try:
             yield
         finally:
+            heartbeat_stop.set()
+            await heartbeat_task
             if shipper is not None:
                 shipper.close()
             if tracer_provider is not None:
@@ -98,6 +120,7 @@ def create_app(
     demo_app.state.store = store
     demo_app.state.config = cfg
     demo_app.state.shipper = shipper
+    demo_app.state.inventory_transport = inventory_transport
 
     @demo_app.middleware("http")
     async def correlation_middleware(request: Request, call_next):
@@ -107,8 +130,11 @@ def create_app(
         request.state.request_id = req_id
         t_corr = correlation_id_ctx.set(corr_id)
         t_req = request_id_ctx.set(req_id)
+        started_at = time.perf_counter()
+        status_code = status.HTTP_500_INTERNAL_SERVER_ERROR
         try:
             response = await call_next(request)
+            status_code = response.status_code
             response.headers["X-Correlation-ID"] = corr_id
             response.headers["X-Request-ID"] = req_id
             return response
@@ -148,6 +174,21 @@ def create_app(
                 },
             )
         finally:
+            route = request.scope.get("route")
+            route_path = getattr(route, "path", request.url.path)
+            metadata: dict[str, object] = {
+                "http_method": request.method,
+                "http_route": route_path,
+                "http_status_code": status_code,
+                "duration_ms": round((time.perf_counter() - started_at) * 1000.0, 3),
+            }
+            peer_service = getattr(request.state, "peer_service", None)
+            if peer_service:
+                metadata["peer_service"] = peer_service
+            logger.info(
+                "HTTP request completed",
+                extra={"event_type": "http.request", "metadata": metadata},
+            )
             correlation_id_ctx.reset(t_corr)
             request_id_ctx.reset(t_req)
 
@@ -190,8 +231,70 @@ def create_app(
             "stock": product.stock,
         }
 
+    @demo_app.get("/inventory/check/{product_id}", tags=["Inventory"])
+    def check_inventory(
+        product_id: int,
+        quantity: int = Query(default=1, gt=0, le=100),
+    ) -> dict[str, object]:
+        product = store.get_product(product_id)
+        if product is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found")
+        return {
+            "product_id": product_id,
+            "requested_quantity": quantity,
+            "available": product.stock >= quantity,
+        }
+
     @demo_app.post("/orders", status_code=status.HTTP_201_CREATED, tags=["Orders"])
-    def create_order(body: OrderCreateIn) -> dict[str, object]:
+    async def create_order(body: OrderCreateIn, request: Request) -> dict[str, object]:
+        if cfg.inventory_service_url:
+            request.state.peer_service = "demo-inventory"
+            headers: dict[str, str] = {}
+            propagate.inject(headers)
+            try:
+                async with httpx.AsyncClient(
+                    transport=inventory_transport,
+                    timeout=2.0,
+                ) as client:
+                    response = await client.get(
+                        f"{cfg.inventory_service_url}/inventory/check/{body.product_id}",
+                        params={"quantity": body.quantity},
+                        headers=headers,
+                    )
+                    response.raise_for_status()
+                    inventory = response.json()
+            except httpx.TimeoutException as exc:
+                logger.error(
+                    "Inventory dependency timed out",
+                    extra={
+                        "event_type": "dependency.timeout",
+                        "exception_type": type(exc).__name__,
+                        "metadata": {"peer_service": "demo-inventory"},
+                    },
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                    detail="Inventory service timed out",
+                ) from exc
+            except httpx.HTTPError as exc:
+                logger.error(
+                    "Inventory dependency failed",
+                    extra={
+                        "event_type": "dependency.error",
+                        "exception_type": type(exc).__name__,
+                        "metadata": {"peer_service": "demo-inventory"},
+                    },
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Inventory service failed",
+                ) from exc
+            if not inventory.get("available", False):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Requested quantity is not available",
+                )
+
         order = store.create_order(product_id=body.product_id, quantity=body.quantity)
         if order is None:
             logger.warning(
@@ -261,6 +364,14 @@ def create_app(
                 _ = missing_order.total_cents  # type: ignore[attr-defined]
 
             if body.scenario == "db_connection":
+                logger.error(
+                    "Database dependency failed",
+                    extra={
+                        "event_type": "db.error",
+                        "exception_type": "ConnectionError",
+                        "metadata": {"peer_service": "database", "scenario": "db_connection"},
+                    },
+                )
                 raise ConnectionError(
                     f"Unable to reach upstream database postgresql://fakeuser:FAKEPASS@db:5432/x "
                     f"password=FAKE_PASSWORD_123{marker_suffix}"
@@ -294,11 +405,12 @@ def create_app(
                         str(exc),
                         exc_info=True,
                         extra={
-                            "event_type": "dependency_timeout",
+                            "event_type": "dependency.timeout",
                             "metadata": {
                                 "scenario": "dependency_timeout",
                                 "marker": body.marker,
                                 "authorization": "Bearer FAKE.JWT.TOKEN",
+                                "peer_service": "payment-gateway",
                             },
                         },
                     )

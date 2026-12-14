@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _CONFIG_FILE = Path(__file__).resolve()
@@ -56,6 +56,23 @@ class Settings(BaseSettings):
     max_retries: int = Field(default=5, ge=0)
     retry_base_delays_seconds: str = Field(default="5,30,120", min_length=1)
 
+    # Detection and incident controls
+    detection_eval_interval_seconds: int = Field(default=30, gt=0, le=3600)
+    detection_window_grace_seconds: int = Field(default=30, ge=0, le=3600)
+    detection_late_event_max_age_seconds: int = Field(default=86_400, ge=0, le=31_536_000)
+    detection_baseline_lookback_windows: int = Field(default=60, gt=0, le=1440)
+    detection_min_baseline_windows: int = Field(default=10, gt=0)
+    detection_min_requests_per_window: int = Field(default=20, gt=0)
+    detection_max_linked_events_per_incident: int = Field(default=500, gt=0, le=500)
+    detection_max_incident_evidence_bytes: int = Field(default=32_768, gt=0, le=32_768)
+    detection_max_correlation_events: int = Field(default=2000, gt=0, le=2000)
+    detection_reopen_window_seconds: int = Field(default=3600, ge=0, le=31_536_000)
+    detection_notify_interval_seconds: int = Field(default=300, gt=0, le=86_400)
+    detection_auto_downgrade_hold: int = Field(default=3, gt=0, le=1000)
+    detection_heartbeat_stale_multiplier: float = Field(default=3.0, ge=1.0, le=100.0)
+    detection_exception_top_k: int = Field(default=20, gt=0, le=100)
+    detection_mutation_rate_limit_per_minute: int = Field(default=60, gt=0, le=3600)
+
     # Redaction policy
     redact_pii: bool = True
 
@@ -70,6 +87,7 @@ class Settings(BaseSettings):
     ws_allowed_origins: str = Field(
         default="http://localhost:3000,http://127.0.0.1:3000,http://localhost:8000,http://127.0.0.1:8000",
     )
+    # The incident WebSocket uses the same limits as the Phase 2 telemetry stream.
 
     # OpenTelemetry
     otel_enabled: bool = True
@@ -113,6 +131,14 @@ class Settings(BaseSettings):
         if parsed != sorted(parsed):
             raise ValueError("retry_base_delays_seconds must be in ascending order")
         return ",".join(str(num) for num in parsed)
+
+    @model_validator(mode="after")
+    def validate_detection_baseline_bounds(self) -> "Settings":
+        if self.detection_min_baseline_windows > self.detection_baseline_lookback_windows:
+            raise ValueError(
+                "detection_min_baseline_windows cannot exceed detection_baseline_lookback_windows"
+            )
+        return self
 
     @property
     def retry_delays_tuple(self) -> tuple[int, ...]:

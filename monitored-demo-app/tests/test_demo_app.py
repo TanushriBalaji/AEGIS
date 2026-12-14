@@ -8,6 +8,8 @@ os.environ["OTEL_ENABLED"] = "false"
 from fastapi.testclient import TestClient
 import httpx
 import pytest
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.sdk.trace import TracerProvider
 
 from app.logging_shipper import AegisLogShipperHandler, StructuredJsonFormatter
 from app.main import create_app
@@ -163,3 +165,137 @@ def test_shipper_drops_on_overflow_and_never_raises_on_network_error() -> None:
         rec_logger.removeHandler(handler)
         handler.close()
         mock_client.close()
+
+
+def test_request_telemetry_and_heartbeat_include_required_metadata(capsys: pytest.CaptureFixture[str]) -> None:
+    demo = create_app(demo_app_env="development", enable_shipper=False, enable_otel=False)
+    with TestClient(demo) as client:
+        assert client.get("/health").status_code == 200
+
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    request_events = [row for row in records if row.get("event_type") == "http.request"]
+    heartbeat_events = [row for row in records if row.get("event_type") == "service.heartbeat"]
+    assert request_events
+    metadata = request_events[-1]["metadata"]
+    assert metadata["http_method"] == "GET"
+    assert metadata["http_route"] == "/health"
+    assert metadata["http_status_code"] == 200
+    assert isinstance(metadata["duration_ms"], (int, float))
+    assert metadata["duration_ms"] >= 0
+    assert heartbeat_events
+
+
+def test_shipper_only_allows_explicit_info_event_types() -> None:
+    sent_batches: list[dict] = []
+
+    def transport_handler(request: httpx.Request) -> httpx.Response:
+        sent_batches.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(202, json={"status": "accepted"})
+
+    mock_client = httpx.Client(transport=httpx.MockTransport(transport_handler))
+    handler = AegisLogShipperHandler(
+        ingest_url="http://backend:8000/api/v1/telemetry/logs",
+        api_key="aegis_ing_prefix12_fakekeymaterial123456",
+        service_name="demo-app",
+        environment="development",
+        min_level="WARNING",
+        flush_interval_seconds=0.1,
+        client=mock_client,
+    )
+    test_logger = logging.getLogger("demo_app.info_allowlist_test")
+    test_logger.setLevel(logging.INFO)
+    test_logger.propagate = False
+    test_logger.addHandler(handler)
+    try:
+        test_logger.info("ordinary info must not ship", extra={"event_type": "order_created"})
+        test_logger.info(
+            "request event",
+            extra={"event_type": "http.request", "metadata": {"http_status_code": 200}},
+        )
+        test_logger.info(
+            "heartbeat event",
+            extra={"event_type": "service.heartbeat", "metadata": {"service_name": "demo-app"}},
+        )
+
+        deadline = time.monotonic() + 3.0
+        while handler.shipped_count < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+
+        events = [event for batch in sent_batches for event in batch["events"]]
+        assert handler.shipped_count == 2
+        assert {event["event_type"] for event in events} == {"http.request", "service.heartbeat"}
+    finally:
+        test_logger.removeHandler(handler)
+        handler.close()
+        mock_client.close()
+
+
+def test_failure_events_use_typed_categories_and_peer_service_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def failing_inventory(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("simulated inventory outage")
+
+    monkeypatch.setenv("DEMO_APP_INVENTORY_URL", "http://demo-inventory:8001")
+    demo = create_app(
+        demo_app_env="development",
+        enable_shipper=False,
+        enable_otel=False,
+        inventory_transport=httpx.MockTransport(failing_inventory),
+    )
+    with TestClient(demo, raise_server_exceptions=False) as client:
+        assert client.post("/simulate/error", json={"scenario": "db_connection"}).status_code == 500
+        assert client.post("/simulate/error", json={"scenario": "dependency_timeout"}).status_code == 504
+        assert client.post("/orders", json={"product_id": 1, "quantity": 2}).status_code == 502
+
+    records = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    failures = {row.get("event_type"): row for row in records}
+    assert failures["db.error"]["metadata"]["peer_service"] == "database"
+    assert failures["dependency.timeout"]["metadata"]["peer_service"] == "payment-gateway"
+    assert failures["dependency.error"]["metadata"]["peer_service"] == "demo-inventory"
+
+
+def test_orders_propagate_w3c_trace_context_to_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured_headers: list[httpx.Headers] = []
+
+    def transport_handler(request: httpx.Request) -> httpx.Response:
+        captured_headers.append(request.headers)
+        return httpx.Response(
+            200,
+            json={"product_id": 1, "requested_quantity": 2, "available": True},
+            request=request,
+        )
+
+    def configure_test_tracing(app, _cfg):
+        provider = TracerProvider()
+        FastAPIInstrumentor.instrument_app(
+            app,
+            tracer_provider=provider,
+            excluded_urls="/health.*",
+        )
+        return provider
+
+    monkeypatch.setenv("DEMO_APP_INVENTORY_URL", "http://demo-inventory:8001")
+    monkeypatch.setenv("OTEL_ENABLED", "false")
+    monkeypatch.setattr("app.main.configure_demo_tracing", configure_test_tracing)
+    demo = create_app(
+        demo_app_env="development",
+        enable_shipper=False,
+        enable_otel=True,
+        inventory_transport=httpx.MockTransport(transport_handler),
+    )
+    with TestClient(demo) as client:
+        response = client.post(
+            "/orders",
+            headers={
+                "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+            },
+            json={"product_id": 1, "quantity": 2},
+        )
+    assert response.status_code == 201
+    assert captured_headers
+    assert "traceparent" in captured_headers[0]
+    assert captured_headers[0]["traceparent"].startswith(
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-"
+    )

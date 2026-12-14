@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import Callable
+from datetime import datetime, timezone
 import json
 import logging
 import random
@@ -16,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
 from app.database.connection import SessionLocal
+from app.detection.metrics import aggregate_event
 from app.messaging.connection import connect_robust_safe
 from app.messaging.topology import DeclaredTopology, QueueTopology, declare_topology
 from app.processing.pipeline import SanitizedEvent
@@ -31,12 +33,21 @@ def default_persist_event(
     session_factory: sessionmaker[Session],
     event: SanitizedEvent,
 ) -> tuple[bool, str | None]:
-    """Persist a sanitized telemetry event in a fresh sync session and commit before returning."""
+    """Persist telemetry and derived metrics atomically before returning to the ack path."""
+    settings = get_settings()
     with session_factory() as db:
-        inserted, row = insert_event_idempotent(db, event)
-        if not inserted or row is None:
-            return False, None
-        payload = TelemetryEventResponse.model_validate(row).model_dump_json()
+        with db.begin():
+            inserted, row = insert_event_idempotent(db, event, commit=False)
+            if not inserted or row is None:
+                return False, None
+            aggregate_event(
+                db,
+                event,
+                now=datetime.now(timezone.utc),
+                late_event_max_age_seconds=settings.detection_late_event_max_age_seconds,
+                exception_top_k=settings.detection_exception_top_k,
+            )
+            payload = TelemetryEventResponse.model_validate(row).model_dump_json()
         return True, payload
 
 

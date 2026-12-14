@@ -4,7 +4,8 @@ AEGIS is a guarded incident telemetry and remediation platform.
 
 - **Phase 1 (Complete):** FastAPI backend, PostgreSQL 16, SQLAlchemy 2.x (sync + Psycopg 3), Alembic migrations, Argon2 password hashing, PyJWT authentication, Docker Compose, and automated tests.
 - **Phase 2 (Complete):** End-to-end telemetry pipeline for **logs and distributed traces** — monitored demo app → authenticated ingestion API → validation & normalization → fail-closed secret/PII redaction → deterministic fingerprinting → RabbitMQ durable queueing (with tiered retries + DLQ) → background worker → PostgreSQL JSONB storage → live authenticated WebSocket streaming + historical REST API + OpenTelemetry/Jaeger tracing.
-- **Not yet implemented (Phase 3+):** AI/LLM root-cause analysis, anomaly detection, incident grouping, patch generation/sandboxing, GitHub PR automation, metrics ingestion, and frontend dashboard.
+- **Phase 3 (Complete):** Incremental minute-bucket aggregation, pure anomaly detection & 8 built-in rules, numeric-only severity policy with hysteresis, bounded multi-service correlation, concurrency-safe incident persistence (`uq_incidents_active_key`, append-only `incident_history`), isolated `detection-worker` (`aegis.detection.signals` + `aegis.incidents.live`), RBAC (`analyst`/`admin` + `set_user_role` CLI), incident/service/rule REST APIs, and live incident WebSocket streaming (`/api/v1/incidents/stream`).
+- **Not yet implemented (Phase 4+):** AI/LLM root-cause analysis, patch generation/sandboxing, GitHub PR automation, and frontend dashboard.
 
 ---
 
@@ -34,8 +35,13 @@ monitored-demo-app (8001) ──[OTLP HTTP]──▶ otel-collector (4317/4318 i
 
 For detailed design docs, see:
 - [docs/architecture/phase-2.md](docs/architecture/phase-2.md)
+- [docs/architecture/phase-3.md](docs/architecture/phase-3.md)
+- [docs/detection/rules.md](docs/detection/rules.md)
+- [docs/detection/anomaly-methods.md](docs/detection/anomaly-methods.md)
 - [docs/security/telemetry-security.md](docs/security/telemetry-security.md)
+- [docs/security/incident-security.md](docs/security/incident-security.md)
 - [docs/api/telemetry.md](docs/api/telemetry.md)
+- [docs/api/incidents.md](docs/api/incidents.md)
 
 ---
 
@@ -58,8 +64,9 @@ Root `.env` is the single source of truth (excluded from Git via `.gitignore`). 
 - **Worker & Retries:** `WORKER_CONCURRENCY`, `MAX_RETRIES`, `RETRY_BASE_DELAYS_SECONDS`
 - **Redaction:** `REDACT_PII`
 - **WebSocket:** `WS_MAX_CONNECTIONS`, `WS_MAX_CONNECTIONS_PER_USER`, `WS_CLIENT_QUEUE_SIZE`, `WS_HEARTBEAT_SECONDS`, `WS_IDLE_TIMEOUT_SECONDS`, `WS_AUTH_TIMEOUT_SECONDS`, `WS_MAX_CLIENT_MESSAGE_BYTES`, `WS_ALLOWED_ORIGINS`
+- **Detection & Incidents (Phase 3):** `DETECTION_EVAL_INTERVAL_SECONDS`, `DETECTION_WINDOW_GRACE_SECONDS`, `DETECTION_LATE_EVENT_MAX_AGE_SECONDS`, `DETECTION_BASELINE_LOOKBACK_WINDOWS`, `DETECTION_MIN_BASELINE_WINDOWS`, `DETECTION_MIN_REQUESTS_PER_WINDOW`, `DETECTION_MAX_LINKED_EVENTS_PER_INCIDENT`, `DETECTION_MAX_INCIDENT_EVIDENCE_BYTES`, `DETECTION_MAX_CORRELATION_EVENTS`, `DETECTION_REOPEN_WINDOW_SECONDS`, `DETECTION_NOTIFY_INTERVAL_SECONDS`, `DETECTION_AUTO_DOWNGRADE_HOLD`, `DETECTION_HEARTBEAT_STALE_MULTIPLIER`, `DETECTION_EXCEPTION_TOP_K`, `DETECTION_MUTATION_RATE_LIMIT_PER_MINUTE`
 - **OpenTelemetry:** `OTEL_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`
-- **Demo App:** `DEMO_APP_ENV`, `DEMO_APP_INGEST_API_KEY`
+- **Demo Apps:** `DEMO_APP_ENV`, `DEMO_APP_INGEST_API_KEY`, `DEMO_INVENTORY_INGEST_API_KEY`
 
 > Never commit `.env` or print secret values in terminal output.
 
@@ -69,13 +76,15 @@ Root `.env` is the single source of truth (excluded from Git via `.gitignore`). 
 
 | Service | Image / Build | Host Port | Exposure |
 |---|---|---|---|
-| `backend` | `./backend` (`python:3.12-slim`) | `8000` | API + Swagger (`/docs`) + WebSocket |
+| `backend` | `./backend` (`python:3.12-slim`) | `127.0.0.1:8000` | API + Swagger (`/docs`) + WebSockets |
 | `demo-app` | `./monitored-demo-app` (`python:3.12-slim`) | `127.0.0.1:8001` | Localhost only |
-| `db` | `postgres:16` | `127.0.0.1:5432` | Localhost only |
+| `demo-inventory` | `./monitored-demo-app` (`python:3.12-slim`) | *(none)* | Internal downstream demo service |
+| `db` | `postgres:16.16` | `127.0.0.1:5432` | Localhost only |
 | `rabbitmq` | `rabbitmq:4.0.9-management` | `127.0.0.1:15672` | Management UI only (AMQP `5672` is internal only) |
 | `jaeger` | `jaegertracing/jaeger:2.5.0` | `127.0.0.1:16686` | Tracing UI/API only (OTLP ports internal only) |
 | `otel-collector` | `otel/opentelemetry-collector-contrib:0.120.0` | *(none)* | Internal only (`4317`, `4318`) |
-| `worker` | `./backend` (`python:3.12-slim`) | *(none)* | Internal background consumer |
+| `worker` | `./backend` (`python:3.12-slim`) | *(none)* | Internal telemetry & metric-bucket consumer |
+| `detection-worker` | `./backend` (`python:3.12-slim`) | *(none)* | Internal detection evaluator & incident manager |
 
 ---
 
@@ -134,6 +143,23 @@ To rotate an existing key and overwrite the `.env` entry, append `--rotate`. The
 - `GET /api/v1/telemetry/events` — Filtered historical query (`start`, `end`, `service_name`, `severity`, `fingerprint`, `trace_id`, `limit<=200`, `offset`) (User JWT)
 - `GET /api/v1/telemetry/events/{event_id}` — Single persisted event lookup (User JWT)
 - `WS /api/v1/telemetry/stream` — Live sanitized event stream (User JWT via `Authorization` header or first-message `{"type":"auth","token":"..."}`; query-string tokens rejected)
+
+### Phase 3 (Detection, Incidents, Services & Rules — User JWT + RBAC)
+- `GET /api/v1/incidents` — Filtered, paginated incident list (`is_test=true` hidden by default; `include_test=true` to include) (`analyst`)
+- `GET /api/v1/incidents/statistics` — Active counts, 30-day resolution history, MTTA/MTTR (`analyst`)
+- `GET /api/v1/incidents/{id}`, `/{id}/events`, `/{id}/timeline`, `/{id}/related` — Sanitized incident detail, excerpts, audit history, and links (`analyst`)
+- `POST /api/v1/incidents/{id}/acknowledge`, `/assign`, `/resolve` — Analyst lifecycle actions (`analyst`, rate-limited)
+- `POST /api/v1/incidents/{id}/close`, `/severity` — Admin-only closure and severity override (reason required, audited, rate-limited)
+- `GET /api/v1/services`, `GET /api/v1/services/dependencies`, `GET /api/v1/services/{name}/health` — Observed service catalog, dependency graph, and health (`analyst`)
+- `PATCH /api/v1/services/{name}/tier` — Update service criticality tier (`admin`, rate-limited)
+- `GET /api/v1/detection/status`, `GET /api/v1/detection/rules` — Worker health counters and rules (`analyst`)
+- `POST /api/v1/detection/rules`, `PATCH /api/v1/detection/rules/{rule_id}` — Create/update validated rules with immutable versioning (`admin`, rate-limited)
+- `WS /api/v1/incidents/stream` — Live sanitized incident summary stream (User JWT via header or first message; query-string tokens rejected)
+
+To promote an existing user to `admin` (registration is always `analyst`):
+```powershell
+docker compose exec backend python -m app.scripts.set_user_role --email <user@example.com> --role admin
+```
 
 ---
 
@@ -217,8 +243,8 @@ docker compose exec backend python -m pytest -m e2e -v
 > **Warning — Live E2E Test Side Effects:**
 > - E2E tests run against the **live development stack** and require `APP_ENV=development` (guarded fail-closed).
 > - Running `pytest -m e2e` generates telemetry events in the development PostgreSQL database (`aegis_db`).
-> - Generated events use identifiable markers such as `e2e-marker-...` (and `sec-proof-...` in the security proof test).
-> - These records are **intentionally retained** for inspection; the E2E suite does not automatically delete telemetry records.
+> - Generated events and incidents use identifiable markers/prefixes (`e2e-marker-...`, `sec-proof-...`, `e2e-<random>-*` with `is_test=true`, plus dedicated `e2e-admin-*` test users and disabled `e2e.*` rule clones).
+> - These records are **intentionally retained** for inspection; the E2E suite does not automatically delete telemetry, incident, or user records.
 > - Inspect the generated records in `aegis_db` before considering any manual cleanup.
 
 ---

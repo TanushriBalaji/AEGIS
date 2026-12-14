@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16
+    image: postgres:16.16
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_DB: ${POSTGRES_DB}
@@ -50,7 +50,7 @@ services:
   backend:
     build: ./backend
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     env_file:
       - .env
     environment:
@@ -94,6 +94,29 @@ services:
       retries: 12
       start_period: 10s
 
+  detection-worker:
+    build: ./backend
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/${RABBITMQ_VHOST}
+      OTEL_ENABLED: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: python -m app.workers.detection_worker
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, time; st = os.stat('/tmp/aegis_detection_worker_heartbeat'); assert (time.time() - st.st_mtime) < 20"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
   demo-app:
     build: ./monitored-demo-app
     ports:
@@ -103,10 +126,34 @@ services:
       DEMO_APP_SERVICE_NAME: demo-app
       AEGIS_INGEST_URL: http://backend:8000/api/v1/telemetry/logs
       DEMO_APP_INGEST_API_KEY: ${DEMO_APP_INGEST_API_KEY}
+      DEMO_APP_INVENTORY_URL: http://demo-inventory:8001
       SHIP_MIN_LEVEL: WARNING
       OTEL_ENABLED: ${OTEL_ENABLED:-true}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
       OTEL_SERVICE_NAME: demo-app
+    depends_on:
+      backend:
+        condition: service_healthy
+      demo-inventory:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=2)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  demo-inventory:
+    build: ./monitored-demo-app
+    environment:
+      DEMO_APP_ENV: ${DEMO_APP_ENV:-development}
+      DEMO_APP_SERVICE_NAME: demo-inventory
+      AEGIS_INGEST_URL: http://backend:8000/api/v1/telemetry/logs
+      DEMO_APP_INGEST_API_KEY: ${DEMO_INVENTORY_INGEST_API_KEY}
+      SHIP_MIN_LEVEL: WARNING
+      OTEL_ENABLED: ${OTEL_ENABLED:-true}
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
+      OTEL_SERVICE_NAME: demo-inventory
     depends_on:
       backend:
         condition: service_healthy

@@ -16,6 +16,7 @@ correlation_id_ctx: ContextVar[str | None] = ContextVar("correlation_id", defaul
 request_id_ctx: ContextVar[str | None] = ContextVar("request_id", default=None)
 
 _EXCLUDED_LOGGER_PREFIXES = ("httpx", "httpcore", "urllib3", "opentelemetry", "uvicorn.access")
+_INFO_EVENT_TYPE_ALLOWLIST = frozenset({"http.request", "service.heartbeat"})
 
 
 def current_trace_context() -> tuple[str | None, str | None]:
@@ -102,7 +103,9 @@ class AegisLogShipperHandler(logging.Handler):
         client: httpx.Client | None = None,
     ) -> None:
         level_num = getattr(logging, min_level.upper(), logging.WARNING)
-        super().__init__(level=level_num)
+        # The handler must see INFO records to apply the narrow event allowlist.
+        super().__init__(level=min(level_num, logging.INFO))
+        self._min_level = level_num
         self._ingest_url = ingest_url
         self._api_key = api_key
         self._service_name = service_name
@@ -139,6 +142,13 @@ class AegisLogShipperHandler(logging.Handler):
         if getattr(self._local, "in_emit", False):
             return
         if record.name.startswith(_EXCLUDED_LOGGER_PREFIXES):
+            return
+        if record.levelno == logging.INFO:
+            if getattr(record, "event_type", None) not in _INFO_EVENT_TYPE_ALLOWLIST:
+                return
+            if self._min_level > logging.WARNING:
+                return
+        elif record.levelno < self._min_level:
             return
         if not self._ingest_url or not self._api_key:
             return

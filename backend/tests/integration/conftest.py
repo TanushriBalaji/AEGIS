@@ -24,10 +24,10 @@ def _resolve_test_db_url() -> str:
         )
 
     db_name = url.database or ""
-    if not db_name.endswith("_test"):
+    if db_name != "aegis_test" or not db_name.endswith("_test"):
         raise RuntimeError(
-            f"Refusing to run integration tests against non-test database '{db_name}'. "
-            "Database name must end with '_test'."
+            f"Refusing to run integration tests against '{db_name}'. "
+            "Milestone integration tests require the exact aegis_test database."
         )
     return url.render_as_string(hide_password=False)
 
@@ -85,10 +85,35 @@ def integration_session_factory() -> Generator[sessionmaker[Session], None, None
         get_settings.cache_clear()
 
     engine = create_engine(test_db_url, pool_pre_ping=True)
+    with engine.connect() as conn:
+        actual_db = conn.execute(text("SELECT current_database()")).scalar_one()
+        if actual_db != "aegis_test":
+            engine.dispose()
+            raise RuntimeError(f"Refusing integration test connection to '{actual_db}'")
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, class_=Session)
     try:
         yield factory
     finally:
         with engine.begin() as conn:
-            conn.execute(text("TRUNCATE TABLE telemetry_events RESTART IDENTITY"))
+            # The worker integration cases use unique test-prefixed services so
+            # derived metrics and registry rows can be removed without touching
+            # any non-test service data.
+            conn.execute(text("DELETE FROM metric_exception_counts WHERE service_name LIKE 'test-integration-%'"))
+            conn.execute(text("DELETE FROM metric_buckets WHERE service_name LIKE 'test-integration-%'"))
+            conn.execute(text("DELETE FROM service_dependencies WHERE source_service LIKE 'test-integration-%'"))
+            conn.execute(text("DELETE FROM service_dependencies WHERE target_service LIKE 'test-integration-%'"))
+            conn.execute(text("DELETE FROM service_registry WHERE service_name LIKE 'test-integration-%'"))
+            conn.execute(
+                text(
+                    "DELETE FROM incident_events WHERE incident_id IN "
+                    "(SELECT id FROM incidents WHERE primary_service LIKE 'test-integration-%')"
+                )
+            )
+            # New incident tables reference telemetry_events, so keep cleanup as a
+            # test-service-scoped DELETE rather than truncating the parent table.
+            # Incident/history rows remain as is_test audit records: history is
+            # append-only and the integration suite must not bypass its trigger.
+            conn.execute(
+                text("DELETE FROM telemetry_events WHERE service_name LIKE 'test-integration-%'")
+            )
         engine.dispose()

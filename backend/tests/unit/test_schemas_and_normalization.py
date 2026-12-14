@@ -193,3 +193,18 @@ def test_w3c_trace_and_span_id_validation_and_normalization() -> None:
     unvalidated_span = LogEventIn.model_construct(**_valid_event_dict(span_id="0" * 16))
     with pytest.raises(ValueError, match="Invalid span_id"):
         normalize_event(unvalidated_span)
+
+
+def test_normalization_strips_nul_control_chars_and_ansi_escapes() -> None:
+    raw = LogEventIn(
+        **_valid_event_dict(
+            message="hello\x00\x07\x1b[31mRED\x1b[0m\nworld",
+            metadata={"note": "ok\x00\x1b[1mbold\x1b[0m"},
+        )
+    )
+    normalized = normalize_event(raw)
+    assert normalized.message == "helloRED\nworld"
+    assert "\x00" not in normalized.message
+    assert "\x1b" not in normalized.message
+    assert normalized.metadata["note"] == "okbold"
+

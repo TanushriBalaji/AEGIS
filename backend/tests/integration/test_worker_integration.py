@@ -1,5 +1,6 @@
 import asyncio
-from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 import json
 import threading
 from uuid import uuid4
@@ -14,23 +15,36 @@ from app.ingestion.schemas import LogEventIn
 from app.messaging.consumer import TelemetryConsumer, default_persist_event
 from app.messaging.publisher import RabbitMQTelemetryPublisher
 from app.messaging.topology import QueueTopology, declare_topology
+from app.models.detection import MetricBucket, MetricExceptionCount, ServiceDependency
 from app.models.telemetry_event import TelemetryEvent
 from app.processing.pipeline import SanitizedEvent, process_incoming
 
 pytestmark = [pytest.mark.integration, pytest.mark.anyio]
 
 
-def _make_sanitized_event(*, message: str = "Worker integration event", event_id=None) -> SanitizedEvent:
+def _make_sanitized_event(
+    *,
+    message: str = "Worker integration event",
+    event_id=None,
+    service_name: str | None = None,
+    timestamp: datetime | None = None,
+    event_type: str = "log",
+    severity: str = "ERROR",
+    exception_type: str | None = "RuntimeError",
+    metadata: dict | None = None,
+) -> SanitizedEvent:
+    event_id = event_id or uuid4()
     return process_incoming(
         LogEventIn(
             event_id=event_id,
-            timestamp=datetime.now(timezone.utc),
-            service_name="demo-app",
+            timestamp=timestamp or datetime.now(timezone.utc),
+            service_name=service_name or f"test-integration-{event_id.hex}",
             environment="development",
-            severity="ERROR",
+            severity=severity,
             message=message,
-            exception_type="RuntimeError",
-            metadata={"integration": True},
+            event_type=event_type,
+            exception_type=exception_type,
+            metadata=metadata or {"integration": True},
         )
     )
 
@@ -301,3 +315,55 @@ async def test_ack_not_sent_before_db_commit(
         await consumer.stop()
         await publisher.close()
         await _cleanup_topology(integration_rabbitmq_url, topology)
+
+
+async def test_concurrent_worker_persistence_aggregates_each_new_event_once(
+    integration_session_factory: sessionmaker[Session],
+) -> None:
+    service_name = f"test-integration-metrics-{uuid4().hex}"
+    bucket_minute = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    events = [
+        _make_sanitized_event(
+            service_name=service_name,
+            timestamp=bucket_minute + timedelta(seconds=index % 60),
+            event_type="http.request",
+            severity="ERROR",
+            metadata={
+                "http_status_code": 503,
+                "duration_ms": 50 + index,
+                "peer_service": "demo-inventory",
+            },
+        )
+        for index in range(24)
+    ]
+
+    def persist_all() -> list[tuple[bool, str | None]]:
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            return list(pool.map(lambda event: default_persist_event(integration_session_factory, event), events))
+
+    results = await asyncio.to_thread(persist_all)
+
+    assert all(inserted and payload is not None for inserted, payload in results)
+    with integration_session_factory() as db:
+        bucket = db.get(MetricBucket, (service_name, bucket_minute))
+        assert bucket is not None
+        assert bucket.event_count == 24
+        assert bucket.request_count == 24
+        assert bucket.status_5xx == 24
+        assert bucket.latency_count == 24
+        assert sum(int(value) for key, value in bucket.latency_histogram.items() if key != "max_ms") == 24
+
+        exception_count = db.scalar(
+            select(MetricExceptionCount).where(MetricExceptionCount.service_name == service_name)
+        )
+        assert exception_count is not None
+        assert exception_count.count == 24
+
+        dependency = db.get(ServiceDependency, (service_name, "demo-inventory", "service"))
+        assert dependency is not None
+        assert dependency.observation_count == 24
+
+        persisted_count = db.scalar(
+            select(func.count()).select_from(TelemetryEvent).where(TelemetryEvent.service_name == service_name)
+        )
+        assert persisted_count == 24
