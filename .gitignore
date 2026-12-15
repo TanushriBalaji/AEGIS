@@ -33,3 +33,11 @@ backend/aegis_test
 *.sqlite
 *.sqlite3
 *.db
+
+# Dashboard (Next.js)
+dashboard/node_modules/
+dashboard/.next*/
+dashboard/out/
+dashboard/playwright-report/
+dashboard/test-results/
+

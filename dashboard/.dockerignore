@@ -1,0 +1,8 @@
+node_modules
+.next
+out
+.git
+.env*
+npm-debug.log*
+playwright-report
+test-results

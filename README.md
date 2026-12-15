@@ -77,6 +77,7 @@ Root `.env` is the single source of truth (excluded from Git via `.gitignore`). 
 | Service | Image / Build | Host Port | Exposure |
 |---|---|---|---|
 | `backend` | `./backend` (`python:3.12-slim`) | `127.0.0.1:8000` | API + Swagger (`/docs`) + WebSockets |
+| `dashboard` | `./dashboard` (`node:22.14.0-alpine3.21`) | `127.0.0.1:3000` | Operations Dashboard (localhost only) |
 | `demo-app` | `./monitored-demo-app` (`python:3.12-slim`) | `127.0.0.1:8001` | Localhost only |
 | `demo-inventory` | `./monitored-demo-app` (`python:3.12-slim`) | *(none)* | Internal downstream demo service |
 | `db` | `postgres:16.16` | `127.0.0.1:5432` | Localhost only |
@@ -107,8 +108,21 @@ docker compose down
 docker compose restart
 
 # Tail logs
-docker compose logs -f backend worker demo-app
+docker compose logs -f backend worker demo-app dashboard
 ```
+
+---
+
+## Operations Dashboard (`http://127.0.0.1:3000`)
+
+The Next.js Operations Dashboard runs in the `dashboard` Compose service on `http://127.0.0.1:3000` (localhost only). REST calls are proxied server-side to `http://backend:8000` (no CORS changes), and WebSockets connect directly to `ws://127.0.0.1:8000` using first-message JWT authentication.
+
+- **Log in:** Open `http://127.0.0.1:3000/login` and sign in with any active AEGIS user account (`POST /auth/login`).
+- **Create an admin user:** Register an account via `POST /auth/register` (always starts as `analyst`), then promote it:
+  ```powershell
+  docker compose exec backend python -m app.scripts.set_user_role --email <user@example.com> --role admin
+  ```
+- **Dashboard documentation:** See [dashboard/README.md](dashboard/README.md) and [docs/dashboard/overview.md](docs/dashboard/overview.md) for pages, security controls, token-handling tradeoff, and known limitations.
 
 ---
 
@@ -238,6 +252,17 @@ docker compose exec backend python -m pytest -m integration -v
 
 # 4. End-to-end & security proof tests (inside backend container against live stack)
 docker compose exec backend python -m pytest -m e2e -v
+
+# 5. Dashboard lint, typecheck, unit & security tests (inside dashboard container)
+docker compose exec -T dashboard npm run lint
+docker compose exec -T dashboard npm run typecheck
+docker compose exec -T dashboard npm test
+
+# 6. Dashboard Playwright live-stack smoke test (host Node 22+, against http://127.0.0.1:3000)
+Set-Location dashboard
+$env:PLAYWRIGHT_TEST_EMAIL = "<analyst@example.com>"
+$env:PLAYWRIGHT_TEST_PASSWORD = "<password>"
+npm run test:e2e
 ```
 
 > **Warning — Live E2E Test Side Effects:**
