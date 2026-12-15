@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     detection_heartbeat_stale_multiplier: float = Field(default=3.0, ge=1.0, le=100.0)
     detection_exception_top_k: int = Field(default=20, gt=0, le=100)
     detection_mutation_rate_limit_per_minute: int = Field(default=60, gt=0, le=3600)
+    detection_inactive_service_cutoff_seconds: int = Field(default=86_400, ge=0, le=31_536_000)
+    detection_inactive_test_service_cutoff_seconds: int = Field(default=1_800, ge=0, le=31_536_000)
 
     # Redaction policy
     redact_pii: bool = True

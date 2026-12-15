@@ -357,10 +357,12 @@ def test_exception_fingerprint_cardinality_uses_one_other_bucket(db_session) -> 
 
 def test_worker_duplicate_delivery_does_not_double_count(db_session) -> None:
     factory = sessionmaker(bind=db_session.get_bind(), autoflush=False, expire_on_commit=False)
+    recent_ts = datetime.now(UTC) - timedelta(seconds=30)
     event = _event(
         service_name="duplicate-service",
         event_type="http.request",
         severity="ERROR",
+        timestamp=recent_ts,
         metadata={"http_status_code": 500, "duration_ms": 25},
     )
     first = default_persist_event(factory, event)

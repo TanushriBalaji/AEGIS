@@ -543,6 +543,31 @@ def _candidate_windows(rule: Rule, latest_end: datetime) -> tuple[datetime, ...]
     )
 
 
+def _should_skip_inactive_service(
+    service: ServiceRegistry,
+    *,
+    rule_id: str,
+    applicable_services: list[str],
+    target_end: datetime,
+    active_incident_pairs: set[tuple[str, str]],
+    cfg: Settings,
+) -> bool:
+    """Skip services with no recent telemetry on wildcard rules unless this rule has an active incident."""
+    if (rule_id, service.service_name) in active_incident_pairs:
+        return False
+    if service.service_name in applicable_services:
+        return False
+    cutoff_seconds = (
+        cfg.detection_inactive_test_service_cutoff_seconds
+        if service.is_test
+        else cfg.detection_inactive_service_cutoff_seconds
+    )
+    if cutoff_seconds <= 0:
+        return False
+    age_seconds = (target_end - _utc(service.last_seen_at)).total_seconds()
+    return age_seconds > cutoff_seconds
+
+
 def _evaluate_tick_sync(
     session_factory: sessionmaker[Session],
     *,
@@ -585,6 +610,18 @@ def _evaluate_tick_sync(
             services = list(
                 db.scalars(select(ServiceRegistry).order_by(ServiceRegistry.service_name).limit(500)).all()
             )
+            active_incident_pairs = {
+                (str(r_id), str(svc))
+                for r_id, svc in db.execute(
+                    select(Incident.rule_id, Incident.primary_service)
+                    .where(
+                        Incident.status.not_in(
+                            (IncidentStatus.RESOLVED, IncidentStatus.CLOSED)
+                        )
+                    )
+                    .distinct()
+                ).all()
+            }
             for target_end in target_ends:
                 correlation, count = _correlation_context(db, end=target_end, cfg=cfg)
                 events_processed += count
@@ -593,6 +630,15 @@ def _evaluate_tick_sync(
                     for service in services:
                         applicable = list(stored.applicable_services or ["*"])
                         if "*" not in applicable and service.service_name not in applicable:
+                            continue
+                        if _should_skip_inactive_service(
+                            service,
+                            rule_id=rule.rule_id,
+                            applicable_services=applicable,
+                            target_end=target_end,
+                            active_incident_pairs=active_incident_pairs,
+                            cfg=cfg,
+                        ):
                             continue
                         windows = _candidate_windows(rule, target_end)
                         state = RuleState()

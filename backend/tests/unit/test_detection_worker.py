@@ -750,5 +750,141 @@ def test_non_latency_rule_with_no_baseline_does_not_inflate_latency_ratio_to_sev
     assert severity is IncidentSeverity.SEV_3
 
 
+def test_inactive_service_cutoff_guards_and_heartbeat_loss_detection(
+    db_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import contextmanager
+    from uuid import uuid4
+    from app.models.detection import CriticalityTier, Incident
+
+    monkeypatch.setattr(detection_evaluator, "seed_missing_default_rules", lambda _db: 0)
+
+    target_end = datetime(2026, 12, 15, 18, 0, tzinfo=timezone.utc)
+    now_clock = FixedClock(
+        target_end + timedelta(seconds=detection_evaluator.settings.detection_window_grace_seconds + 5)
+    )
+
+    def _seed_hb_service(name: str, *, last_seen: datetime, is_test: bool) -> None:
+        db_session.add(
+            ServiceRegistry(
+                service_name=name,
+                criticality_tier=CriticalityTier.MEDIUM,
+                expects_heartbeat=True,
+                heartbeat_interval_seconds=30,
+                first_seen_at=last_seen - timedelta(minutes=10),
+                last_seen_at=last_seen,
+                is_test=is_test,
+            )
+        )
+        db_session.add(
+            TelemetryEvent(
+                event_id=uuid4(),
+                timestamp=last_seen,
+                service_name=name,
+                environment="test",
+                severity="INFO",
+                message="service heartbeat",
+                event_type="service.heartbeat",
+                fingerprint="f" * 64,
+                redaction_applied=False,
+            )
+        )
+
+    # Seed builtin.service_unavailable.v1 and an explicit rule targeting e2e-named-test-svc.
+    db_session.add(
+        DetectionRule(
+            rule_id="builtin.service_unavailable.v1",
+            name="Service heartbeat missing",
+            description="Wildcard heartbeat rule",
+            detector_type=DetectorType.SERVICE_UNAVAILABLE,
+            enabled=True,
+            applicable_services=["*"],
+            window_minutes=1,
+            params={"threshold": 3, "stale_multiplier": 3, "min_requests": 0},
+            severity_mapping={},
+            cooldown_seconds=0,
+            recovery_params={},
+            version=1,
+        )
+    )
+    # 1. Stale non-test service (>24h old, no active incident) -> MUST be skipped.
+    _seed_hb_service("retired-prod-svc", last_seen=target_end - timedelta(hours=25), is_test=False)
+    # 2. Stale non-test service (>24h old) WITH an active incident -> MUST NOT be skipped.
+    _seed_hb_service("stale-active-inc-svc", last_seen=target_end - timedelta(hours=25), is_test=False)
+    db_session.add(
+        Incident(
+            incident_key="a" * 64,
+            rule_id="builtin.service_unavailable.v1",
+            primary_service="stale-active-inc-svc",
+            title="Service heartbeat missing",
+            description="active incident",
+            detection_source="detection_worker",
+            status=IncidentStatus.DETECTED,
+            severity=IncidentSeverity.INFORMATIONAL,
+            is_test=False,
+            first_seen_at=target_end - timedelta(hours=25),
+            last_seen_at=target_end - timedelta(hours=25),
+            detected_at=target_end - timedelta(hours=25),
+        )
+    )
+    # 3. Stale is_test service (>30m old, no active incident) -> skipped on "*" rules.
+    _seed_hb_service("e2e-old-test-svc", last_seen=target_end - timedelta(minutes=45), is_test=True)
+    # 4. Stale is_test service (>30m old) explicitly named in a rule -> MUST NOT be skipped.
+    _seed_hb_service("e2e-named-test-svc", last_seen=target_end - timedelta(minutes=45), is_test=True)
+    db_session.add(
+        DetectionRule(
+            rule_id="e2e.explicit.hb",
+            name="Explicit HB rule",
+            description="Explicitly targets e2e-named-test-svc",
+            detector_type=DetectorType.SERVICE_UNAVAILABLE,
+            enabled=True,
+            applicable_services=["e2e-named-test-svc"],
+            window_minutes=1,
+            params={"threshold": 3, "stale_multiplier": 3, "min_requests": 0},
+            severity_mapping={},
+            cooldown_seconds=0,
+            recovery_params={},
+            version=1,
+        )
+    )
+    # 5. Fresh non-test service silent for 10 minutes with expects_heartbeat=True -> MUST trigger service_unavailable.
+    _seed_hb_service("silent-10m-svc", last_seen=target_end - timedelta(minutes=10), is_test=False)
+    # 6. Fresh is_test service (10 minutes old, within 30m cutoff) -> MUST still be evaluated on "*" rules.
+    _seed_hb_service("e2e-fresh-test-svc", last_seen=target_end - timedelta(minutes=10), is_test=True)
+    db_session.flush()
+
+    class _WrappedSession:
+        def __getattr__(self, name):
+            return getattr(db_session, name)
+
+        @contextmanager
+        def begin(self):
+            yield
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    tick = detection_evaluator.evaluate_tick(
+        lambda: _WrappedSession(),
+        clock=now_clock,
+    )
+    triggered = {(sig.rule_id, sig.primary_service) for sig in tick.signals}
+
+    # Stale retired-prod-svc (>24h, no active incident) and e2e-old-test-svc (>30m, wildcard only) are skipped.
+    assert ("builtin.service_unavailable.v1", "retired-prod-svc") not in triggered
+    assert ("builtin.service_unavailable.v1", "e2e-old-test-svc") not in triggered
+    assert ("builtin.service_unavailable.v1", "e2e-named-test-svc") not in triggered
+
+    # Active-incident guard, explicit-rule guard, 10m heartbeat-loss, and fresh test service all trigger.
+    assert ("builtin.service_unavailable.v1", "stale-active-inc-svc") in triggered
+    assert ("e2e.explicit.hb", "e2e-named-test-svc") in triggered
+    assert ("builtin.service_unavailable.v1", "silent-10m-svc") in triggered
+    assert ("builtin.service_unavailable.v1", "e2e-fresh-test-svc") in triggered
+
+
+
 
 

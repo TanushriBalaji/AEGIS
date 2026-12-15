@@ -545,7 +545,9 @@ async def test_e2e_phase3_all_detection_scenarios_and_db_verification(
             try:
                 while True:
                     frame = json.loads(await ws.recv())
-                    if frame.get("type") == "incident_event":
+                    if frame.get("type") == "ping":
+                        await ws.send(json.dumps({"type": "ping"}))
+                    elif frame.get("type") == "incident_event":
                         ws_frames.append(frame["event"])
                         if frame["event"].get("rule_id") == rule_5xx:
                             ws_5xx_received.set()
@@ -830,7 +832,9 @@ async def test_e2e_phase3_security_prompt_injection_adversarial_and_fake_secret_
                 while True:
                     raw = await ws.recv()
                     frame = json.loads(raw)
-                    if frame.get("type") == "incident_event":
+                    if frame.get("type") == "ping":
+                        await ws.send(json.dumps({"type": "ping"}))
+                    elif frame.get("type") == "incident_event":
                         ws_frames.append(raw)
                         if frame["event"].get("rule_id") == rule_sec:
                             ws_matched.set()

@@ -139,7 +139,7 @@ class RuleWrite(BaseModel):
     detector_type: DetectorType
     enabled: bool = True
     applicable_services: list[str] = Field(default_factory=lambda: ["*"], min_length=1, max_length=100)
-    window_minutes: int = Field(gt=0, le=1440)
+    window_minutes: int = Field(ge=1, le=60)
     params: dict[str, Any] = Field(default_factory=dict)
     severity_mapping: dict[str, Any] = Field(default_factory=dict)
     cooldown_seconds: int = Field(default=300, ge=0, le=86_400)
@@ -157,7 +157,7 @@ class RulePatch(BaseModel):
     detector_type: DetectorType | None = None
     enabled: bool | None = None
     applicable_services: list[str] | None = Field(default=None, min_length=1, max_length=100)
-    window_minutes: int | None = Field(default=None, gt=0, le=1440)
+    window_minutes: int | None = Field(default=None, ge=1, le=60)
     params: dict[str, Any] | None = None
     severity_mapping: dict[str, Any] | None = None
     cooldown_seconds: int | None = Field(default=None, ge=0, le=86_400)

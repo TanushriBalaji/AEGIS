@@ -494,3 +494,55 @@ def test_admin_only_endpoints_return_403_for_analyst_and_edge_cases(
     )
     assert dup.status_code == 409
 
+
+def test_rule_window_minutes_enforces_1_to_60_bounds(
+    client: TestClient, db_session: Session
+) -> None:
+    admin = _user(db_session, role="admin")
+    headers = _auth(admin)
+
+    for bad_window in (0, 61, 120):
+        resp = client.post(
+            "/api/v1/detection/rules",
+            headers=headers,
+            json={
+                "rule_id": f"bounds.bad.{bad_window}",
+                "name": "Invalid window rule",
+                "detector_type": "http_5xx_spike",
+                "window_minutes": bad_window,
+                "params": {"threshold": 0.05, "min_requests": 20},
+            },
+        )
+        assert resp.status_code == 422, f"POST should reject window_minutes={bad_window}"
+
+    created = client.post(
+        "/api/v1/detection/rules",
+        headers=headers,
+        json={
+            "rule_id": "bounds.valid.rule",
+            "name": "Valid window rule",
+            "detector_type": "http_5xx_spike",
+            "window_minutes": 1,
+            "params": {"threshold": 0.05, "min_requests": 20},
+        },
+    )
+    assert created.status_code == 201
+    assert created.json()["window_minutes"] == 1
+
+    for bad_window in (0, 61, 1440):
+        patch_bad = client.patch(
+            "/api/v1/detection/rules/bounds.valid.rule",
+            headers=headers,
+            json={"window_minutes": bad_window},
+        )
+        assert patch_bad.status_code == 422, f"PATCH should reject window_minutes={bad_window}"
+
+    patch_ok = client.patch(
+        "/api/v1/detection/rules/bounds.valid.rule",
+        headers=headers,
+        json={"window_minutes": 60},
+    )
+    assert patch_ok.status_code == 200
+    assert patch_ok.json()["window_minutes"] == 60
+
+
