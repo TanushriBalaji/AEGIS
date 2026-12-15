@@ -41,3 +41,5 @@ dashboard/out/
 dashboard/playwright-report/
 dashboard/test-results/
 
+
+dashboard/*.tsbuildinfo
