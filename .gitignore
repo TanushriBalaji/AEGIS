@@ -30,6 +30,7 @@ Thumbs.db
 
 # Test artifacts
 backend/aegis_test
+.fixtures/
 *.sqlite
 *.sqlite3
 *.db

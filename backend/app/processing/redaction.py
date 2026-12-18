@@ -179,6 +179,14 @@ def build_default_rules() -> list[RedactionRule]:
             category="secret",
         ),
         RedactionRule(
+            name="openai_api_key",
+            pattern=re.compile(
+                r"\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,255}+(?![A-Za-z0-9_-])"
+            ),
+            replacement="[REDACTED_OPENAI_KEY]",
+            category="secret",
+        ),
+        RedactionRule(
             name="aegis_ingest_key",
             pattern=re.compile(r"\baegis_ing_[A-Za-z0-9_-]{6,32}_[A-Za-z0-9_-]{12,256}\b"),
             replacement="[REDACTED_AEGIS_KEY]",

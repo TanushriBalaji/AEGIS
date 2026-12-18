@@ -229,3 +229,46 @@ def test_redos_linear_time_safety() -> None:
         redactor.redact_text(payload)
     elapsed = time.perf_counter() - start
     assert elapsed < 1.0, f"Redaction took {elapsed:.3f}s on adversarial inputs"
+
+
+def test_openai_api_key_redaction_in_text_and_metadata() -> None:
+    redactor = RegexRedactor(redact_pii=False)
+    bare_legacy = "sk-" + "FakeOpenAILegacyKey1234567890abcd"
+    bare_proj = "sk-proj-" + "FakeOpenAIProjKey_1234567890_XYZabcd"
+
+    text_res = redactor.redact_text(f"leaked keys: {bare_legacy} and {bare_proj}")
+    assert bare_legacy not in text_res.value
+    assert bare_proj not in text_res.value
+    assert text_res.value.count("[REDACTED_OPENAI_KEY]") == 2
+    assert text_res.findings.get("openai_api_key") == 2
+
+    meta_res = redactor.redact_value(
+        {
+            "note": f"client used {bare_legacy}",
+            "nested": [{"debug": bare_proj}],
+            "benign": "sk-short",
+        }
+    )
+    assert bare_legacy not in str(meta_res.value)
+    assert bare_proj not in str(meta_res.value)
+    assert meta_res.value["note"] == "client used [REDACTED_OPENAI_KEY]"
+    assert meta_res.value["nested"][0]["debug"] == "[REDACTED_OPENAI_KEY]"
+    assert meta_res.value["benign"] == "sk-short"
+    assert meta_res.findings.get("openai_api_key") == 2
+
+
+def test_openai_api_key_redos_timing() -> None:
+    from app.processing.redaction import build_default_rules
+
+    openai_rule = next(r for r in build_default_rules() if r.name == "openai_api_key")
+    redactor = RegexRedactor(rules=[openai_rule], redact_pii=False)
+    adversarial = [
+        "sk-" + ("a" * 100_000) + "!",
+        "sk-proj-" + ("b_" * 50_000) + "!",
+        ("sk-proj-" * 15_000),
+    ]
+    start = time.perf_counter()
+    for sample in adversarial:
+        redactor.redact_text(sample)
+    elapsed = time.perf_counter() - start
+    assert elapsed < 0.25, f"OpenAI key rule took {elapsed:.3f}s on 320k adversarial chars"

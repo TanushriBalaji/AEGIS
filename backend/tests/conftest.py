@@ -26,6 +26,12 @@ os.environ["RABBITMQ_PASSWORD"] = "test_mq_password_placeholder"
 os.environ["RABBITMQ_VHOST"] = "aegis_test"
 os.environ["RABBITMQ_URL"] = "amqp://test_mq_user:test_mq_password_placeholder@localhost:5672/aegis_test"
 os.environ["OTEL_ENABLED"] = "false"
+os.environ["LLM_ENABLED"] = "false"
+os.environ["LLM_PROVIDER"] = "none"
+os.environ["LLM_MODEL"] = ""
+os.environ["OPENAI_API_KEY"] = ""
+os.environ["INVESTIGATION_REPO_ROOT"] = "/repos"
+os.environ["QDRANT_URL"] = "http://qdrant:6333"
 
 from collections.abc import Generator  # noqa: E402
 

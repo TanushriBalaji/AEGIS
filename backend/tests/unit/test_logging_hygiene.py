@@ -426,3 +426,18 @@ def test_websocket_query_token_rejection_audit_log_omits_url_and_token(
     audit_dump = "\n".join(f"{r.getMessage()} {r.__dict__}" for r in audit_records)
     assert _FAKE_OPAQUE not in audit_dump
     assert "/api/v1/telemetry/stream" not in audit_dump
+
+
+def test_configure_logging_silences_amqp_debug_loggers() -> None:
+    configure_logging(level=logging.DEBUG)
+    for name in ("aio_pika", "aiormq", "pamqp"):
+        assert logging.getLogger(name).level == logging.WARNING
+
+
+def test_scrub_log_text_redacts_bare_openai_keys() -> None:
+    legacy = "sk-" + "FakeOpenAILogKey1234567890abcd"
+    proj = "sk-proj-" + "FakeOpenAIProjLogKey_1234567890_XYZ"
+    cleaned = scrub_log_text(f"error with {legacy} and {proj}")
+    assert legacy not in cleaned
+    assert proj not in cleaned
+    assert cleaned.count("[REDACTED_OPENAI_KEY]") == 2

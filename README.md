@@ -4,8 +4,9 @@ AEGIS is a guarded incident telemetry and remediation platform.
 
 - **Phase 1 (Complete):** FastAPI backend, PostgreSQL 16, SQLAlchemy 2.x (sync + Psycopg 3), Alembic migrations, Argon2 password hashing, PyJWT authentication, Docker Compose, and automated tests.
 - **Phase 2 (Complete):** End-to-end telemetry pipeline for **logs and distributed traces** — monitored demo app → authenticated ingestion API → validation & normalization → fail-closed secret/PII redaction → deterministic fingerprinting → RabbitMQ durable queueing (with tiered retries + DLQ) → background worker → PostgreSQL JSONB storage → live authenticated WebSocket streaming + historical REST API + OpenTelemetry/Jaeger tracing.
-- **Phase 3 (Complete):** Incremental minute-bucket aggregation, pure anomaly detection & 8 built-in rules, numeric-only severity policy with hysteresis, bounded multi-service correlation, concurrency-safe incident persistence (`uq_incidents_active_key`, append-only `incident_history`), isolated `detection-worker` (`aegis.detection.signals` + `aegis.incidents.live`), RBAC (`analyst`/`admin` + `set_user_role` CLI), incident/service/rule REST APIs, and live incident WebSocket streaming (`/api/v1/incidents/stream`).
-- **Not yet implemented (Phase 4+):** AI/LLM root-cause analysis, patch generation/sandboxing, GitHub PR automation, and frontend dashboard.
+- **Phase 3 (Complete):** Incremental minute-bucket aggregation, pure anomaly detection & 8 built-in rules, numeric-only severity policy with hysteresis, bounded multi-service correlation, concurrency-safe incident persistence (`uq_incidents_active_key`, append-only `incident_history`), isolated `detection-worker` (`aegis.detection.signals` + `aegis.incidents.live`), RBAC (`analyst`/`admin` + `set_user_role` CLI), incident/service/rule REST APIs, live incident WebSocket streaming (`/api/v1/incidents/stream`), and Next.js Operations Dashboard (`127.0.0.1:3000`).
+- **Phase 4 (Backend Complete; Milestone 11 Dashboard UI Deferred):** Asynchronous, read-only AI Investigation Engine — allowlisted local Git repository indexing (Tree-sitter Python chunks + whole-file secret exclusion), hybrid RAG (Qdrant internal-only + PostgreSQL `'simple'` `tsvector`/GIN + RRF, `BAAI/bge-small-en-v1.5` via fastembed), stack-trace mapping, restricted read-only Git analysis (`RestrictedGitRunner`), bounded incident context builder, zero-tool structured LLM provider (`OpenAIProvider` + `FakeProvider`, works with `LLM_ENABLED=false`), D2 random-boundary untrusted-data framing + fail-closed redaction, D3 anti-fabrication citation validator, D4 deterministic confidence scoring, 12-node LangGraph workflow with append-only `investigation_tool_audit`, isolated `investigation-worker` (`aegis.investigation` + retry tiers + DLQ), RBAC-enforced Investigation & Repository REST APIs, and read-only Phase 5 `/handoff`.
+- **Not yet implemented:** Phase 4 Dashboard UI (Milestone 11, deferred), Phase 5 patch/PR/sandbox execution.
 
 ---
 
@@ -36,12 +37,19 @@ monitored-demo-app (8001) ──[OTLP HTTP]──▶ otel-collector (4317/4318 i
 For detailed design docs, see:
 - [docs/architecture/phase-2.md](docs/architecture/phase-2.md)
 - [docs/architecture/phase-3.md](docs/architecture/phase-3.md)
+- [docs/architecture/phase-4.md](docs/architecture/phase-4.md)
+- [docs/ai/investigation-engine.md](docs/ai/investigation-engine.md)
+- [docs/ai/rag-architecture.md](docs/ai/rag-architecture.md)
+- [docs/ai/evaluation.md](docs/ai/evaluation.md)
 - [docs/detection/rules.md](docs/detection/rules.md)
 - [docs/detection/anomaly-methods.md](docs/detection/anomaly-methods.md)
 - [docs/security/telemetry-security.md](docs/security/telemetry-security.md)
 - [docs/security/incident-security.md](docs/security/incident-security.md)
+- [docs/security/ai-investigation-security.md](docs/security/ai-investigation-security.md)
 - [docs/api/telemetry.md](docs/api/telemetry.md)
 - [docs/api/incidents.md](docs/api/incidents.md)
+- [docs/api/investigations.md](docs/api/investigations.md)
+- [docs/evaluation/bugs-found.md](docs/evaluation/bugs-found.md)
 
 ---
 
@@ -86,6 +94,8 @@ Root `.env` is the single source of truth (excluded from Git via `.gitignore`). 
 | `otel-collector` | `otel/opentelemetry-collector-contrib:0.120.0` | *(none)* | Internal only (`4317`, `4318`) |
 | `worker` | `./backend` (`python:3.12-slim`) | *(none)* | Internal telemetry & metric-bucket consumer |
 | `detection-worker` | `./backend` (`python:3.12-slim`) | *(none)* | Internal detection evaluator & incident manager |
+| `investigation-worker` | `./backend` (`python:3.12-slim`) | *(none)* | Internal Phase 4 LangGraph investigation consumer |
+| `qdrant` | `qdrant/qdrant:v1.20.3` | *(none)* | Internal-only vector database (`http://qdrant:6333`) |
 
 ---
 

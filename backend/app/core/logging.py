@@ -33,6 +33,12 @@ _LOG_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\baegis_ing_[A-Za-z0-9_-]{6,32}_[A-Za-z0-9_-]{12,256}\b"), "[REDACTED_AEGIS_KEY]"),
     (
         re.compile(
+            r"\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,255}+(?![A-Za-z0-9_-])"
+        ),
+        "[REDACTED_OPENAI_KEY]",
+    ),
+    (
+        re.compile(
             r"(?i)\b(authorization|proxy-authorization|x-api-key|password|passwd|secret|client_secret|api_key)\s*[:=]\s*(?!\[REDACTED[^\]]*\])(?:(?:Bearer|Basic)\s+)?[^\s,;}\]\"']+"
         ),
         r"\1=[REDACTED]",
@@ -332,3 +338,7 @@ def configure_logging(*, level: int = logging.INFO) -> None:
         for uv_handler in uv_logger.handlers:
             if not any(isinstance(f, SecretHygieneFilter) for f in uv_handler.filters):
                 uv_handler.addFilter(hygiene_filter)
+
+    # Silence noisy per-frame AMQP wire-protocol DEBUG logs even when DEBUG=true.
+    for noisy_logger_name in ("aio_pika", "aiormq", "pamqp"):
+        logging.getLogger(noisy_logger_name).setLevel(logging.WARNING)

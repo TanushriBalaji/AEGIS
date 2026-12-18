@@ -28,6 +28,8 @@ class Settings(BaseSettings):
 
     # PostgreSQL
     database_url: str = Field(..., min_length=1, repr=False)
+    db_pool_size: int = Field(default=10, gt=0, le=50)
+    db_max_overflow: int = Field(default=5, ge=0, le=50)
 
     # User JWT Auth (Phase 1)
     jwt_secret_key: str = Field(..., min_length=32, repr=False)
@@ -99,13 +101,73 @@ class Settings(BaseSettings):
     )
     otel_service_name: str = Field(default="aegis-backend", min_length=1)
 
-    @field_validator("database_url", "rabbitmq_url", "rabbitmq_password", "rabbitmq_user", "rabbitmq_vhost")
+    # Phase 4: Investigation engine & budgets
+    investigation_repo_root: str = Field(default="/repos", min_length=1)
+    investigation_max_graph_steps: int = Field(default=20, gt=0, le=100)
+    investigation_max_llm_calls: int = Field(default=2, gt=0, le=10)
+    investigation_max_prompt_tokens: int = Field(default=8000, gt=0, le=100_000)
+    investigation_max_output_tokens: int = Field(default=2000, gt=0, le=16_000)
+    investigation_max_prompt_bytes: int = Field(default=65_536, gt=0, le=524_288)
+    investigation_wall_clock_timeout_seconds: int = Field(default=120, gt=0, le=600)
+    investigation_max_evidence_items: int = Field(default=50, gt=0, le=200)
+    investigation_max_context_events: int = Field(default=100, gt=0, le=500)
+    investigation_max_context_bytes: int = Field(default=65_536, gt=0, le=262_144)
+    investigation_rate_limit_per_minute: int = Field(default=10, gt=0, le=300)
+    investigation_daily_cap_per_user: int = Field(default=50, gt=0, le=1000)
+    investigation_worker_concurrency: int = Field(default=2, gt=0, le=16)
+    investigation_max_repo_size_mb: int = Field(default=200, gt=0, le=2000)
+    investigation_max_file_bytes: int = Field(default=524_288, gt=0, le=5_242_880)
+    investigation_git_timeout_seconds: int = Field(default=10, gt=0, le=60)
+    investigation_git_max_output_bytes: int = Field(default=262_144, gt=0, le=2_097_152)
+
+    # Phase 4: LLM provider (no hardcoded model default; disabled until configured)
+    llm_enabled: bool = False
+    llm_provider: Literal["none", "openai", "fake"] = "none"
+    llm_model: str = ""
+    openai_api_key: str | None = Field(default=None, repr=False)
+    llm_timeout_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
+    llm_max_retries: int = Field(default=2, ge=0, le=5)
+    llm_retry_base_delay_seconds: float = Field(default=1.0, gt=0.0, le=30.0)
+    llm_temperature: float = Field(default=0.0, ge=0.0, le=1.0)
+
+    # Phase 4: Qdrant vector store (internal network only)
+    qdrant_url: str = Field(default="http://qdrant:6333", min_length=1)
+    qdrant_timeout_seconds: float = Field(default=10.0, gt=0.0, le=120.0)
+    qdrant_collection_prefix: str = Field(default="aegis_code", min_length=1)
+
+    # Phase 4: Embeddings (fastembed ONNX)
+    embedding_model: str = Field(default="BAAI/bge-small-en-v1.5", min_length=1)
+    embedding_dimension: int = Field(default=384, gt=0, le=4096)
+    embedding_cache_dir: str = Field(default="/var/cache/aegis/fastembed", min_length=1)
+    embedding_batch_size: int = Field(default=32, gt=0, le=256)
+    embedding_similarity_threshold: float = Field(default=0.25, ge=0.0, le=1.0)
+
+    @field_validator(
+        "database_url",
+        "rabbitmq_url",
+        "rabbitmq_password",
+        "rabbitmq_user",
+        "rabbitmq_vhost",
+        "investigation_repo_root",
+        "qdrant_url",
+        "qdrant_collection_prefix",
+        "embedding_model",
+        "embedding_cache_dir",
+    )
     @classmethod
     def validate_non_blank(cls, value: str) -> str:
         cleaned = value.strip()
         if not cleaned:
             raise ValueError("configuration value must not be empty")
         return cleaned
+
+    @field_validator("openai_api_key")
+    @classmethod
+    def normalize_optional_openai_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
     @field_validator("jwt_secret_key")
     @classmethod
@@ -140,6 +202,13 @@ class Settings(BaseSettings):
             raise ValueError(
                 "detection_min_baseline_windows cannot exceed detection_baseline_lookback_windows"
             )
+        if self.llm_enabled:
+            if self.llm_provider == "none":
+                raise ValueError("llm_provider must not be 'none' when llm_enabled is true")
+            if not self.llm_model.strip():
+                raise ValueError("llm_model must be configured when llm_enabled is true")
+            if self.llm_provider == "openai" and not (self.openai_api_key and self.openai_api_key.strip()):
+                raise ValueError("openai_api_key must be set when llm_provider is 'openai' and llm_enabled is true")
         return self
 
     @property

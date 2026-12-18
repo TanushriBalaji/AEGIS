@@ -29,15 +29,26 @@ services:
       - aegis_rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 15
+      interval: 30s
+      timeout: 10s
+      retries: 5
       start_period: 15s
 
   jaeger:
     image: jaegertracing/jaeger:2.5.0
     ports:
       - "127.0.0.1:16686:16686"
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.3
+    volumes:
+      - aegis_qdrant_data:/qdrant/storage
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/6333 && printf 'GET /readyz HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.120.0
@@ -58,11 +69,18 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/${RABBITMQ_VHOST}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
       WATCHFILES_FORCE_POLLING: "true"
+      INVESTIGATION_REPO_ROOT: /repos
+      QDRANT_URL: http://qdrant:6333
+      EMBEDDING_CACHE_DIR: /var/cache/aegis/fastembed
     depends_on:
       db:
         condition: service_healthy
+      qdrant:
+        condition: service_healthy
     volumes:
       - ./backend:/app
+      - ${INVESTIGATION_REPO_ROOT:-./.fixtures}:/repos:ro
+      - aegis_embedding_cache:/var/cache/aegis/fastembed
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --log-config app/core/uvicorn_log_config.json
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
@@ -112,6 +130,36 @@ services:
     command: python -m app.workers.detection_worker
     healthcheck:
       test: ["CMD", "python", "-c", "import os, time; st = os.stat('/tmp/aegis_detection_worker_heartbeat'); assert (time.time() - st.st_mtime) < 20"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  investigation-worker:
+    build: ./backend
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/${RABBITMQ_VHOST}
+      OTEL_ENABLED: "false"
+      INVESTIGATION_REPO_ROOT: /repos
+      QDRANT_URL: http://qdrant:6333
+      EMBEDDING_CACHE_DIR: /var/cache/aegis/fastembed
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+      - ${INVESTIGATION_REPO_ROOT:-./.fixtures}:/repos:ro
+      - aegis_embedding_cache:/var/cache/aegis/fastembed
+    command: python -m app.workers.investigation_worker
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, time; st = os.stat('/tmp/aegis_investigation_worker_heartbeat'); assert (time.time() - st.st_mtime) < 20"]
       interval: 5s
       timeout: 3s
       retries: 12
@@ -190,4 +238,6 @@ services:
 volumes:
   aegis_postgres_data:
   aegis_rabbitmq_data:
+  aegis_qdrant_data:
+  aegis_embedding_cache:
   dashboard_node_modules:

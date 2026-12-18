@@ -125,10 +125,18 @@ async def _wait_for_events(
     service_name: str,
     expected_count: int,
     *,
-    timeout_seconds: float = 20.0,
+    stall_timeout_seconds: float = 15.0,
+    max_wait_seconds: float = 120.0,
 ) -> None:
-    deadline = asyncio.get_running_loop().time() + timeout_seconds
-    while asyncio.get_running_loop().time() < deadline:
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    overall_deadline = start + max_wait_seconds
+    last_progress_at = start
+    last_count = -1
+    last_bucket_events = -1
+    count = 0
+    bucket_events = 0
+    while loop.time() < overall_deadline:
         with session_factory() as db:
             count = (
                 db.scalar(
@@ -148,9 +156,22 @@ async def _wait_for_events(
             )
         if count >= expected_count and bucket_events >= expected_count:
             return
+        now = loop.time()
+        if count > last_count or bucket_events > last_bucket_events:
+            last_count = count
+            last_bucket_events = bucket_events
+            last_progress_at = now
+        elif now - last_progress_at >= stall_timeout_seconds:
+            raise AssertionError(
+                f"Stalled for {stall_timeout_seconds:.0f}s waiting for {expected_count} "
+                f"persisted/bucketed events for {service_name} "
+                f"(arrived: persisted={count}, bucketed={bucket_events})"
+            )
         await asyncio.sleep(0.3)
     raise AssertionError(
-        f"Timed out waiting for {expected_count} persisted/bucketed events for {service_name}"
+        f"Timed out after {max_wait_seconds:.0f}s waiting for {expected_count} "
+        f"persisted/bucketed events for {service_name} "
+        f"(arrived: persisted={count}, bucketed={bucket_events})"
     )
 
 
@@ -360,9 +381,85 @@ async def test_e2e_phase3_all_detection_scenarios_and_db_verification(
             "recovery_params": {"threshold": 1.0, "consecutive": 2, "window_seconds": 60},
         },
     ]
-    for spec in rule_specs:
-        await _create_e2e_rule(admin_jwt, spec)
+    created_rule_ids: list[str] = []
+    try:
+        for spec in rule_specs:
+            await _create_e2e_rule(admin_jwt, spec)
+            created_rule_ids.append(spec["rule_id"])
 
+        await _run_phase3_detection_scenarios_body(
+            live_session_factory=live_session_factory,
+            live_rabbitmq_url=live_rabbitmq_url,
+            run_id=run_id,
+            auth_headers=auth_headers,
+            spike_minute=spike_minute,
+            spike_end=spike_end,
+            eval_spike_time=eval_spike_time,
+            keys=keys,
+            svc_5xx=svc_5xx,
+            svc_slow=svc_slow,
+            svc_exc=svc_exc,
+            svc_ms_a=svc_ms_a,
+            svc_ms_b=svc_ms_b,
+            svc_fp=svc_fp,
+            svc_conc=svc_conc,
+            svc_db=svc_db,
+            svc_dep=svc_dep,
+            svc_hb=svc_hb,
+            rule_5xx=rule_5xx,
+            rule_slow=rule_slow,
+            rule_exc=rule_exc,
+            rule_ms=rule_ms,
+            rule_conc=rule_conc,
+            rule_db=rule_db,
+            rule_dep=rule_dep,
+            rule_hb=rule_hb,
+            e2e_rule_ids=e2e_rule_ids,
+        )
+    finally:
+        if created_rule_ids:
+            async with httpx.AsyncClient(base_url=BACKEND_URL, timeout=15.0) as client:
+                for rid in created_rule_ids:
+                    try:
+                        await client.patch(
+                            f"/api/v1/detection/rules/{rid}",
+                            headers=auth_headers,
+                            json={"enabled": False},
+                        )
+                    except Exception:
+                        pass
+
+
+async def _run_phase3_detection_scenarios_body(
+    *,
+    live_session_factory: sessionmaker[Session],
+    live_rabbitmq_url: str,
+    run_id: str,
+    auth_headers: dict[str, str],
+    spike_minute: datetime,
+    spike_end: datetime,
+    eval_spike_time: datetime,
+    keys: dict[str, str],
+    svc_5xx: str,
+    svc_slow: str,
+    svc_exc: str,
+    svc_ms_a: str,
+    svc_ms_b: str,
+    svc_fp: str,
+    svc_conc: str,
+    svc_db: str,
+    svc_dep: str,
+    svc_hb: str,
+    rule_5xx: str,
+    rule_slow: str,
+    rule_exc: str,
+    rule_ms: str,
+    rule_conc: str,
+    rule_db: str,
+    rule_dep: str,
+    rule_hb: str,
+    e2e_rule_ids: set[str],
+) -> None:
     # Connect authenticated incident WebSocket right before publishing signals.
     ws_frames: list[dict[str, Any]] = []
     ws_5xx_received = asyncio.Event()
@@ -726,13 +823,6 @@ async def test_e2e_phase3_all_detection_scenarios_and_db_verification(
         finally:
             reader_task.cancel()
             await asyncio.gather(reader_task, return_exceptions=True)
-            async with httpx.AsyncClient(base_url=BACKEND_URL, timeout=15.0) as client:
-                for rid in e2e_rule_ids:
-                    await client.patch(
-                        f"/api/v1/detection/rules/{rid}",
-                        headers=auth_headers,
-                        json={"enabled": False},
-                    )
 
 
 async def test_e2e_phase3_security_prompt_injection_adversarial_and_fake_secret_proof(
@@ -747,20 +837,54 @@ async def test_e2e_phase3_security_prompt_injection_adversarial_and_fake_secret_
     svc_sec = f"e2e-{run_id}-sec"
     api_key = _provision_e2e_client(live_session_factory, svc_sec)
     rule_sec = f"e2e.{run_id}.security"
-    await _create_e2e_rule(
-        admin_jwt,
-        {
-            "rule_id": rule_sec,
-            "name": "E2E Security 5xx",
-            "detector_type": "http_5xx_spike",
-            "applicable_services": [svc_sec],
-            "window_minutes": 1,
-            "cooldown_seconds": 0,
-            "params": {"threshold": 0.03, "min_requests": 20, "consecutive_windows": 1},
-            "recovery_params": {"threshold": 0.01, "consecutive": 2, "window_seconds": 60},
-        },
-    )
+    rule_sec_created = False
+    try:
+        await _create_e2e_rule(
+            admin_jwt,
+            {
+                "rule_id": rule_sec,
+                "name": "E2E Security 5xx",
+                "detector_type": "http_5xx_spike",
+                "applicable_services": [svc_sec],
+                "window_minutes": 1,
+                "cooldown_seconds": 0,
+                "params": {"threshold": 0.03, "min_requests": 20, "consecutive_windows": 1},
+                "recovery_params": {"threshold": 0.01, "consecutive": 2, "window_seconds": 60},
+            },
+        )
+        rule_sec_created = True
+        await _run_phase3_security_e2e_body(
+            live_session_factory=live_session_factory,
+            live_rabbitmq_url=live_rabbitmq_url,
+            run_id=run_id,
+            auth_headers=auth_headers,
+            svc_sec=svc_sec,
+            api_key=api_key,
+            rule_sec=rule_sec,
+        )
+    finally:
+        if rule_sec_created:
+            async with httpx.AsyncClient(base_url=BACKEND_URL, timeout=15.0) as client:
+                try:
+                    await client.patch(
+                        f"/api/v1/detection/rules/{rule_sec}",
+                        headers=auth_headers,
+                        json={"enabled": False},
+                    )
+                except Exception:
+                    pass
 
+
+async def _run_phase3_security_e2e_body(
+    *,
+    live_session_factory: sessionmaker[Session],
+    live_rabbitmq_url: str,
+    run_id: str,
+    auth_headers: dict[str, str],
+    svc_sec: str,
+    api_key: str,
+    rule_sec: str,
+) -> None:
     # Unique fake secrets that must NEVER appear raw in evidence, history, API, WS, or DB excerpts.
     fake_pass = f"FAKE_PASS_{run_id}_99"
     fake_bearer = f"FAKE_BEARER_{run_id}_TOK"
