@@ -217,3 +217,254 @@ export interface TelemetryEventsPage {
   offset: number;
   has_more: boolean;
 }
+
+// --- Phase 4: AI Investigation Engine & Repositories ---
+
+export type InvestigationStatus =
+  | "QUEUED"
+  | "RUNNING"
+  | "COMPLETED"
+  | "FAILED"
+  | "CANCELLED";
+
+export type InvestigationConfidence =
+  | "HIGH"
+  | "MEDIUM"
+  | "LOW"
+  | "INSUFFICIENT";
+
+export type InvestigationEvidenceType =
+  | "LOG"
+  | "TRACE"
+  | "METRIC"
+  | "SOURCE_CODE"
+  | "STACK_TRACE"
+  | "GIT_COMMIT"
+  | "GIT_DIFF"
+  | "SERVICE_DEPENDENCY"
+  | "DOCUMENTATION";
+
+export type InvestigationFeedbackType =
+  | "USEFUL"
+  | "INCORRECT"
+  | "NEEDS_MORE_INVESTIGATION"
+  | "CONFIRM_ROOT_CAUSE";
+
+export type RepositoryIndexStatus = "PENDING" | "INDEXING" | "READY" | "FAILED";
+export type IndexRunStatus = "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+
+export interface OffsetPageResponse<T> {
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface InvestigationSummary {
+  id: number;
+  incident_id: number;
+  repository_id: number | null;
+  status: InvestigationStatus;
+  completed_without_llm: boolean;
+  cancel_requested: boolean;
+  trigger_reason: string;
+  triggered_by: number | null;
+  provider_name: string | null;
+  model_name: string | null;
+  prompt_version: string | null;
+  graph_version: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  llm_calls: number;
+  graph_steps: number;
+  estimated_cost_usd: number;
+  confidence: InvestigationConfidence | null;
+  summary: string | null;
+  error_class: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string | null;
+}
+
+export interface InvestigationCodeReference {
+  path: string;
+  start_line: number;
+  end_line: number;
+  symbol_name: string | null;
+  commit_hash: string | null;
+}
+
+export interface InvestigationHypothesisView {
+  id: number;
+  investigation_id: number;
+  rank: number;
+  title: string;
+  summary: string;
+  confidence: InvestigationConfidence;
+  confidence_score: number;
+  confidence_breakdown: Record<string, number>;
+  model_self_certainty: string | null;
+  supporting_evidence_ids: string[];
+  contradicting_evidence_ids: string[];
+  code_references: InvestigationCodeReference[];
+  commit_hashes: string[];
+  recommended_actions: string[];
+  recommended_tests: string[];
+  created_at: string | null;
+}
+
+export interface InvestigationEvidenceView {
+  id: number;
+  investigation_id: number;
+  evidence_id: string;
+  evidence_type: InvestigationEvidenceType;
+  source_reference: string;
+  observed_at: string | null;
+  repository_id: number | null;
+  file_path: string | null;
+  start_line: number | null;
+  end_line: number | null;
+  relevance_score: number;
+  provenance_hash: string;
+  explanation: string;
+  symbol_name: string | null;
+  commit_hash: string | null;
+  excerpt: string;
+}
+
+export interface GitTopCommitSummary {
+  commit_hash: string;
+  short_hash: string;
+  suspicion_score: number;
+  is_causal_assertion: boolean;
+  subject: string;
+}
+
+export interface InvestigationReportBody {
+  schema_version: number | null;
+  graph_version: string | null;
+  prompt_version: string | null;
+  completed_without_llm: boolean;
+  incident_id: number | null;
+  primary_service: string | null;
+  overall_confidence: InvestigationConfidence | null;
+  summary: string | null;
+  insufficient_evidence: boolean;
+  observed_facts: string[];
+  unknowns: string[];
+  security_notes: string[];
+  rejected_hypotheses: Array<{ title: string; reasons: string[] }>;
+  dependency_context: string[];
+  git_summary: {
+    head_commit: string | null;
+    commits_analyzed: number;
+    top_commits: GitTopCommitSummary[];
+  } | null;
+  truncation_notes: string[];
+}
+
+export interface InvestigationReportResponse {
+  investigation_id: number;
+  incident_id: number;
+  status: InvestigationStatus;
+  confidence: InvestigationConfidence | null;
+  completed_without_llm: boolean;
+  summary: string | null;
+  report: InvestigationReportBody;
+}
+
+export interface InvestigationHandoffResponse {
+  schema_version: number;
+  read_only: boolean;
+  phase5_execution_enabled: boolean;
+  investigation_id: number;
+  incident_id: number;
+  status: InvestigationStatus;
+  confidence: InvestigationConfidence;
+  selected_hypothesis: InvestigationHypothesisView | null;
+  evidence_refs: Array<{
+    evidence_id: string;
+    evidence_type: InvestigationEvidenceType;
+    source_reference: string;
+    provenance_hash: string;
+  }>;
+  repository: {
+    id: number;
+    name: string;
+    default_branch: string;
+    indexed_commit: string | null;
+  } | null;
+  files: string[];
+  symbols: string[];
+  excerpts: Array<{
+    evidence_id: string;
+    evidence_type: InvestigationEvidenceType;
+    file_path: string | null;
+    start_line: number | null;
+    end_line: number | null;
+    excerpt: string;
+  }>;
+  commits: string[];
+  recommended_actions: string[];
+  recommended_tests: string[];
+  uncertainties: string[];
+  security_notes: string[];
+}
+
+export interface InvestigationFeedbackView {
+  id: number;
+  investigation_id: number;
+  hypothesis_id: number | null;
+  user_id: number;
+  feedback_type: InvestigationFeedbackType;
+  comment: string | null;
+  created_at: string | null;
+}
+
+export interface RepositoryView {
+  id: number;
+  name: string;
+  provider: string;
+  default_branch: string;
+  indexed_commit: string | null;
+  languages: string[];
+  index_status: RepositoryIndexStatus;
+  path_mappings: Record<string, string>;
+  last_indexed_at: string | null;
+  last_error_class: string | null;
+  created_by: number | null;
+  created_at: string | null;
+}
+
+export interface RepositoryIndexTriggerResponse {
+  index_run_id: number;
+  repository_id: number;
+  commit_hash: string;
+  status: IndexRunStatus;
+}
+
+export interface RepositoryIndexRunView {
+  id: number;
+  commit_hash: string;
+  status: IndexRunStatus;
+  files_scanned: number;
+  files_indexed: number;
+  files_skipped: number;
+  files_deleted: number;
+  chunks_upserted: number;
+  chunks_deleted: number;
+  error_class: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface RepositoryIndexStatusResponse {
+  repository_id: number;
+  name: string;
+  index_status: RepositoryIndexStatus;
+  indexed_commit: string | null;
+  last_indexed_at: string | null;
+  last_error_class: string | null;
+  latest_run: RepositoryIndexRunView | null;
+}

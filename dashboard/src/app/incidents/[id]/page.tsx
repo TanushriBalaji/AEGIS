@@ -5,6 +5,11 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { AppShell } from "@/components/app-shell";
+import {
+  InvestigationConfidenceBadge,
+  InvestigationModeBadge,
+  InvestigationStatusBadge,
+} from "@/components/investigation-badges";
 import { ProtectedRoute } from "@/components/protected-route";
 import {
   CorrelationConfidenceBadge,
@@ -19,6 +24,7 @@ import type {
   IncidentSeverity,
   IncidentTimelineEntry,
   IncidentView,
+  InvestigationSummary,
   PageResponse,
   RelatedIncidentItem,
 } from "@/lib/api/types";
@@ -76,6 +82,14 @@ function IncidentDetailContent() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
+  const [latestInvestigations, setLatestInvestigations] = useState<InvestigationSummary[]>([]);
+  const [investigateBusy, setInvestigateBusy] = useState(false);
+  const [investigateError, setInvestigateError] = useState<string | null>(null);
+  const [investigateNotice, setInvestigateNotice] = useState<{
+    message: string;
+    investigationId: number | null;
+  } | null>(null);
+
   const loadAll = useCallback(
     async (signal?: AbortSignal) => {
       if (!Number.isFinite(incidentId) || incidentId <= 0) {
@@ -86,11 +100,17 @@ function IncidentDetailContent() {
       setLoading(true);
       setLoadError(null);
       try {
-        const [inc, ev, tl, rel] = await Promise.all([
+        const invParams = new URLSearchParams({
+          incident_id: String(incidentId),
+          limit: "5",
+          offset: "0",
+        });
+        const [inc, ev, tl, rel, invPage] = await Promise.all([
           apiClient.getIncident(incidentId, signal),
           apiClient.getIncidentEvents(incidentId, 1, 50, signal),
           apiClient.getIncidentTimeline(incidentId, 1, 50, signal),
           apiClient.getRelatedIncidents(incidentId, 1, 50, signal),
+          apiClient.listInvestigations(invParams, signal).catch(() => null),
         ]);
         if (!signal?.aborted) {
           setIncident(inc);
@@ -98,6 +118,9 @@ function IncidentDetailContent() {
           setTimelinePage(tl);
           setRelatedPage(rel);
           setNextSeverity(inc.severity);
+          if (invPage) {
+            setLatestInvestigations(invPage.items);
+          }
         }
       } catch (err: unknown) {
         if (signal?.aborted) return;
@@ -213,6 +236,66 @@ function IncidentDetailContent() {
     }
   }
 
+  async function handleStartInvestigation() {
+    if (!incident || investigateBusy) return;
+    setInvestigateBusy(true);
+    setInvestigateError(null);
+    setInvestigateNotice(null);
+    try {
+      const created = await apiClient.triggerInvestigation(incident.id, {
+        trigger_reason: "manual",
+      });
+      setLatestInvestigations((prev) => [
+        created,
+        ...prev.filter((item) => item.id !== created.id),
+      ]);
+      setInvestigateNotice({
+        message: `Investigation #${created.id} queued.`,
+        investigationId: created.id,
+      });
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        if (err.status === 409) {
+          // Locate the already-active investigation so the user can jump directly to it.
+          const params = new URLSearchParams({
+            incident_id: String(incident.id),
+            limit: "10",
+            offset: "0",
+          });
+          const refreshed = await apiClient.listInvestigations(params).catch(() => null);
+          const active = refreshed?.items.find(
+            (item) => item.status === "QUEUED" || item.status === "RUNNING"
+          );
+          if (refreshed) {
+            setLatestInvestigations(refreshed.items);
+          }
+          setInvestigateNotice({
+            message: active
+              ? `An active investigation (#${active.id}) is already running for this incident.`
+              : "An active investigation already exists for this incident.",
+            investigationId: active ? active.id : null,
+          });
+        } else if (err.status === 429) {
+          const retryMsg =
+            err.retryAfterSeconds !== null
+              ? ` Retry after ${err.retryAfterSeconds}s.`
+              : "";
+          setInvestigateError(`Rate limit or daily cap reached (429): ${err.message}${retryMsg}`);
+        } else if (err.status === 503) {
+          setInvestigateError(
+            "Investigation queue is temporarily unavailable (503). Please try again shortly."
+          );
+        } else {
+          setInvestigateError(err.message);
+        }
+      } else {
+        setInvestigateError("Failed to start investigation.");
+      }
+    } finally {
+      setInvestigateBusy(false);
+    }
+  }
+
   if (loading && !incident) {
     return (
       <div className="space-y-4">
@@ -312,6 +395,14 @@ function IncidentDetailContent() {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
+              disabled={investigateBusy}
+              onClick={() => void handleStartInvestigation()}
+              className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            >
+              {investigateBusy ? "Starting..." : "Investigate"}
+            </button>
+            <button
+              type="button"
               disabled={actionBusy}
               onClick={() => openDialog("acknowledge")}
               className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-50"
@@ -356,6 +447,61 @@ function IncidentDetailContent() {
             ) : null}
           </div>
         </div>
+
+        {investigateNotice ? (
+          <div
+            role="status"
+            className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-950 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+          >
+            <span>{investigateNotice.message}</span>
+            {investigateNotice.investigationId !== null ? (
+              <Link
+                href={`/investigations/${investigateNotice.investigationId}`}
+                className="font-semibold text-indigo-700 underline hover:text-indigo-900 dark:text-indigo-300"
+              >
+                Open Investigation #{investigateNotice.investigationId} →
+              </Link>
+            ) : null}
+          </div>
+        ) : null}
+
+        {investigateError ? (
+          <div
+            role="alert"
+            className="mt-4 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
+          >
+            {investigateError}
+          </div>
+        ) : null}
+
+        {latestInvestigations.length > 0 ? (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold text-slate-700 dark:text-slate-300">
+                Latest Investigation:
+              </span>
+              <Link
+                href={`/investigations/${latestInvestigations[0]!.id}`}
+                className="font-mono font-semibold text-sky-700 hover:underline dark:text-sky-400"
+              >
+                #{latestInvestigations[0]!.id}
+              </Link>
+              <InvestigationStatusBadge status={latestInvestigations[0]!.status} />
+              <InvestigationConfidenceBadge confidence={latestInvestigations[0]!.confidence} />
+              <InvestigationModeBadge
+                completedWithoutLlm={latestInvestigations[0]!.completed_without_llm}
+                providerName={latestInvestigations[0]!.provider_name}
+                modelName={latestInvestigations[0]!.model_name}
+              />
+            </div>
+            <Link
+              href={`/investigations/${latestInvestigations[0]!.id}`}
+              className="font-medium text-sky-700 hover:underline dark:text-sky-400"
+            >
+              View report →
+            </Link>
+          </div>
+        ) : null}
 
         {actionNotice ? (
           <div

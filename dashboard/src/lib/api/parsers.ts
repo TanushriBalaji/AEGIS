@@ -10,8 +10,27 @@ import type {
   IncidentStatus,
   IncidentTimelineEntry,
   IncidentView,
+  IndexRunStatus,
+  InvestigationCodeReference,
+  InvestigationConfidence,
+  InvestigationEvidenceType,
+  InvestigationEvidenceView,
+  InvestigationFeedbackType,
+  InvestigationFeedbackView,
+  InvestigationHandoffResponse,
+  InvestigationHypothesisView,
+  InvestigationReportBody,
+  InvestigationReportResponse,
+  InvestigationStatus,
+  InvestigationSummary,
+  OffsetPageResponse,
   PageResponse,
   RelatedIncidentItem,
+  RepositoryIndexRunView,
+  RepositoryIndexStatus,
+  RepositoryIndexStatusResponse,
+  RepositoryIndexTriggerResponse,
+  RepositoryView,
   ServiceDependencyEdge,
   ServiceHealth,
   ServiceHealthState,
@@ -438,5 +457,459 @@ export function parseTelemetryEventsPage(raw: unknown): TelemetryEventsPage {
     limit: expectNumber(obj.limit, "telemetryPage.limit"),
     offset: expectNumber(obj.offset, "telemetryPage.offset"),
     has_more: expectBoolean(obj.has_more, "telemetryPage.has_more"),
+  };
+}
+
+// --- Phase 4: Investigation & Repository Parsers ---
+
+const VALID_INV_STATUSES: ReadonlySet<string> = new Set([
+  "QUEUED",
+  "RUNNING",
+  "COMPLETED",
+  "FAILED",
+  "CANCELLED",
+]);
+const VALID_INV_CONFIDENCES: ReadonlySet<string> = new Set([
+  "HIGH",
+  "MEDIUM",
+  "LOW",
+  "INSUFFICIENT",
+]);
+const VALID_EVIDENCE_TYPES: ReadonlySet<string> = new Set([
+  "LOG",
+  "TRACE",
+  "METRIC",
+  "SOURCE_CODE",
+  "STACK_TRACE",
+  "GIT_COMMIT",
+  "GIT_DIFF",
+  "SERVICE_DEPENDENCY",
+  "DOCUMENTATION",
+]);
+const VALID_FEEDBACK_TYPES: ReadonlySet<string> = new Set([
+  "USEFUL",
+  "INCORRECT",
+  "NEEDS_MORE_INVESTIGATION",
+  "CONFIRM_ROOT_CAUSE",
+]);
+const VALID_REPO_STATUSES: ReadonlySet<string> = new Set([
+  "PENDING",
+  "INDEXING",
+  "READY",
+  "FAILED",
+]);
+const VALID_INDEX_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "QUEUED",
+  "RUNNING",
+  "COMPLETED",
+  "FAILED",
+]);
+
+function expectEnum<T extends string>(
+  value: unknown,
+  allowed: ReadonlySet<string>,
+  label: string
+): T {
+  const str = expectString(value, label);
+  if (!allowed.has(str)) {
+    throw new ResponseParseError(`Unexpected enum value '${str}' for ${label}`);
+  }
+  return str as T;
+}
+
+function expectNullableEnum<T extends string>(
+  value: unknown,
+  allowed: ReadonlySet<string>,
+  label: string
+): T | null {
+  if (value === null || value === undefined) return null;
+  return expectEnum<T>(value, allowed, label);
+}
+
+export function parseOffsetPage<T>(
+  raw: unknown,
+  parseItem: (item: unknown) => T,
+  label: string
+): OffsetPageResponse<T> {
+  const obj = expectRecord(raw, label);
+  if (!Array.isArray(obj.items)) {
+    throw new ResponseParseError(`Expected items array in ${label}`);
+  }
+  return {
+    items: obj.items.map((item) => parseItem(item)),
+    total: expectNumber(obj.total, `${label}.total`),
+    limit: expectNumber(obj.limit, `${label}.limit`),
+    offset: expectNumber(obj.offset, `${label}.offset`),
+  };
+}
+
+export function parseInvestigationSummary(raw: unknown): InvestigationSummary {
+  const obj = expectRecord(raw, "InvestigationSummary");
+  return {
+    id: expectNumber(obj.id, "investigation.id"),
+    incident_id: expectNumber(obj.incident_id, "investigation.incident_id"),
+    repository_id: expectNullableNumber(obj.repository_id, "investigation.repository_id"),
+    status: expectEnum<InvestigationStatus>(obj.status, VALID_INV_STATUSES, "investigation.status"),
+    completed_without_llm: expectBoolean(
+      obj.completed_without_llm,
+      "investigation.completed_without_llm"
+    ),
+    cancel_requested: expectBoolean(obj.cancel_requested, "investigation.cancel_requested"),
+    trigger_reason: expectString(obj.trigger_reason, "investigation.trigger_reason"),
+    triggered_by: expectNullableNumber(obj.triggered_by, "investigation.triggered_by"),
+    provider_name: expectNullableString(obj.provider_name, "investigation.provider_name"),
+    model_name: expectNullableString(obj.model_name, "investigation.model_name"),
+    prompt_version: expectNullableString(obj.prompt_version, "investigation.prompt_version"),
+    graph_version: expectString(obj.graph_version, "investigation.graph_version"),
+    prompt_tokens: expectNumber(obj.prompt_tokens, "investigation.prompt_tokens"),
+    completion_tokens: expectNumber(obj.completion_tokens, "investigation.completion_tokens"),
+    total_tokens: expectNumber(obj.total_tokens, "investigation.total_tokens"),
+    llm_calls: expectNumber(obj.llm_calls, "investigation.llm_calls"),
+    graph_steps: expectNumber(obj.graph_steps, "investigation.graph_steps"),
+    estimated_cost_usd: expectNumber(obj.estimated_cost_usd, "investigation.estimated_cost_usd"),
+    confidence: expectNullableEnum<InvestigationConfidence>(
+      obj.confidence,
+      VALID_INV_CONFIDENCES,
+      "investigation.confidence"
+    ),
+    summary: expectNullableString(obj.summary, "investigation.summary"),
+    error_class: expectNullableString(obj.error_class, "investigation.error_class"),
+    started_at: expectNullableString(obj.started_at, "investigation.started_at"),
+    finished_at: expectNullableString(obj.finished_at, "investigation.finished_at"),
+    created_at: expectNullableString(obj.created_at, "investigation.created_at"),
+  };
+}
+
+function parseCodeReference(raw: unknown): InvestigationCodeReference {
+  const obj = expectRecord(raw, "InvestigationCodeReference");
+  return {
+    path: expectString(obj.path, "code_ref.path"),
+    start_line: expectNumber(obj.start_line, "code_ref.start_line"),
+    end_line: expectNumber(obj.end_line, "code_ref.end_line"),
+    symbol_name: expectNullableString(obj.symbol_name, "code_ref.symbol_name"),
+    commit_hash: expectNullableString(obj.commit_hash, "code_ref.commit_hash"),
+  };
+}
+
+export function parseInvestigationHypothesis(raw: unknown): InvestigationHypothesisView {
+  const obj = expectRecord(raw, "InvestigationHypothesisView");
+  const breakdownRaw = expectObject(obj.confidence_breakdown, "hypothesis.confidence_breakdown");
+  const confidence_breakdown: Record<string, number> = {};
+  for (const [k, v] of Object.entries(breakdownRaw)) {
+    if (typeof v === "number" && Number.isFinite(v)) {
+      confidence_breakdown[k] = v;
+    }
+  }
+  const refsRaw = Array.isArray(obj.code_references) ? obj.code_references : [];
+  return {
+    id: expectNumber(obj.id, "hypothesis.id"),
+    investigation_id: expectNumber(obj.investigation_id, "hypothesis.investigation_id"),
+    rank: expectNumber(obj.rank, "hypothesis.rank"),
+    title: expectString(obj.title, "hypothesis.title"),
+    summary: expectString(obj.summary, "hypothesis.summary"),
+    confidence: expectEnum<InvestigationConfidence>(
+      obj.confidence,
+      VALID_INV_CONFIDENCES,
+      "hypothesis.confidence"
+    ),
+    confidence_score: expectNumber(obj.confidence_score, "hypothesis.confidence_score"),
+    confidence_breakdown,
+    model_self_certainty: expectNullableString(
+      obj.model_self_certainty,
+      "hypothesis.model_self_certainty"
+    ),
+    supporting_evidence_ids: expectStringArray(
+      obj.supporting_evidence_ids,
+      "hypothesis.supporting_evidence_ids"
+    ),
+    contradicting_evidence_ids: expectStringArray(
+      obj.contradicting_evidence_ids,
+      "hypothesis.contradicting_evidence_ids"
+    ),
+    code_references: refsRaw.map(parseCodeReference),
+    commit_hashes: expectStringArray(obj.commit_hashes, "hypothesis.commit_hashes"),
+    recommended_actions: expectStringArray(
+      obj.recommended_actions,
+      "hypothesis.recommended_actions"
+    ),
+    recommended_tests: expectStringArray(obj.recommended_tests, "hypothesis.recommended_tests"),
+    created_at: expectNullableString(obj.created_at, "hypothesis.created_at"),
+  };
+}
+
+export function parseInvestigationEvidence(raw: unknown): InvestigationEvidenceView {
+  const obj = expectRecord(raw, "InvestigationEvidenceView");
+  return {
+    id: expectNumber(obj.id, "evidence.id"),
+    investigation_id: expectNumber(obj.investigation_id, "evidence.investigation_id"),
+    evidence_id: expectString(obj.evidence_id, "evidence.evidence_id"),
+    evidence_type: expectEnum<InvestigationEvidenceType>(
+      obj.evidence_type,
+      VALID_EVIDENCE_TYPES,
+      "evidence.evidence_type"
+    ),
+    source_reference: expectString(obj.source_reference, "evidence.source_reference"),
+    observed_at: expectNullableString(obj.observed_at, "evidence.observed_at"),
+    repository_id: expectNullableNumber(obj.repository_id, "evidence.repository_id"),
+    file_path: expectNullableString(obj.file_path, "evidence.file_path"),
+    start_line: expectNullableNumber(obj.start_line, "evidence.start_line"),
+    end_line: expectNullableNumber(obj.end_line, "evidence.end_line"),
+    relevance_score: expectNumber(obj.relevance_score, "evidence.relevance_score"),
+    provenance_hash: expectString(obj.provenance_hash, "evidence.provenance_hash"),
+    explanation: expectString(obj.explanation, "evidence.explanation"),
+    symbol_name: expectNullableString(obj.symbol_name, "evidence.symbol_name"),
+    commit_hash: expectNullableString(obj.commit_hash, "evidence.commit_hash"),
+    excerpt: typeof obj.excerpt === "string" ? obj.excerpt : "",
+  };
+}
+
+function parseReportBody(raw: unknown): InvestigationReportBody {
+  const obj = expectObject(raw, "InvestigationReportBody");
+  const rejectedRaw = Array.isArray(obj.rejected_hypotheses) ? obj.rejected_hypotheses : [];
+  const rejected_hypotheses = rejectedRaw
+    .filter((item): item is Record<string, unknown> => isRecord(item))
+    .map((item) => ({
+      title: typeof item.title === "string" ? item.title : "Rejected hypothesis",
+      reasons: Array.isArray(item.reasons)
+        ? item.reasons.filter((r): r is string => typeof r === "string")
+        : [],
+    }));
+
+  let git_summary: InvestigationReportBody["git_summary"] = null;
+  if (isRecord(obj.git_summary)) {
+    const topRaw = Array.isArray(obj.git_summary.top_commits) ? obj.git_summary.top_commits : [];
+    git_summary = {
+      head_commit: expectNullableString(obj.git_summary.head_commit, "git_summary.head_commit"),
+      commits_analyzed:
+        typeof obj.git_summary.commits_analyzed === "number" ? obj.git_summary.commits_analyzed : 0,
+      top_commits: topRaw
+        .filter((c): c is Record<string, unknown> => isRecord(c))
+        .map((c) => ({
+          commit_hash: typeof c.commit_hash === "string" ? c.commit_hash : "",
+          short_hash: typeof c.short_hash === "string" ? c.short_hash : "",
+          suspicion_score: typeof c.suspicion_score === "number" ? c.suspicion_score : 0,
+          is_causal_assertion: Boolean(c.is_causal_assertion),
+          subject: typeof c.subject === "string" ? c.subject : "",
+        })),
+    };
+  }
+
+  const stringList = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((item): item is string => typeof item === "string") : [];
+
+  return {
+    schema_version: typeof obj.schema_version === "number" ? obj.schema_version : null,
+    graph_version: typeof obj.graph_version === "string" ? obj.graph_version : null,
+    prompt_version: typeof obj.prompt_version === "string" ? obj.prompt_version : null,
+    completed_without_llm: Boolean(obj.completed_without_llm),
+    incident_id: typeof obj.incident_id === "number" ? obj.incident_id : null,
+    primary_service: typeof obj.primary_service === "string" ? obj.primary_service : null,
+    overall_confidence:
+      typeof obj.overall_confidence === "string" && VALID_INV_CONFIDENCES.has(obj.overall_confidence)
+        ? (obj.overall_confidence as InvestigationConfidence)
+        : null,
+    summary: typeof obj.summary === "string" ? obj.summary : null,
+    insufficient_evidence: Boolean(obj.insufficient_evidence),
+    observed_facts: stringList(obj.observed_facts),
+    unknowns: stringList(obj.unknowns),
+    security_notes: stringList(obj.security_notes),
+    rejected_hypotheses,
+    dependency_context: stringList(obj.dependency_context),
+    git_summary,
+    truncation_notes: stringList(obj.truncation_notes),
+  };
+}
+
+export function parseInvestigationReport(raw: unknown): InvestigationReportResponse {
+  const obj = expectRecord(raw, "InvestigationReportResponse");
+  return {
+    investigation_id: expectNumber(obj.investigation_id, "report.investigation_id"),
+    incident_id: expectNumber(obj.incident_id, "report.incident_id"),
+    status: expectEnum<InvestigationStatus>(obj.status, VALID_INV_STATUSES, "report.status"),
+    confidence: expectNullableEnum<InvestigationConfidence>(
+      obj.confidence,
+      VALID_INV_CONFIDENCES,
+      "report.confidence"
+    ),
+    completed_without_llm: expectBoolean(
+      obj.completed_without_llm,
+      "report.completed_without_llm"
+    ),
+    summary: expectNullableString(obj.summary, "report.summary"),
+    report: parseReportBody(obj.report),
+  };
+}
+
+export function parseInvestigationHandoff(raw: unknown): InvestigationHandoffResponse {
+  const obj = expectRecord(raw, "InvestigationHandoffResponse");
+  const evRefsRaw = Array.isArray(obj.evidence_refs) ? obj.evidence_refs : [];
+  const excerptsRaw = Array.isArray(obj.excerpts) ? obj.excerpts : [];
+  const repoObj = isRecord(obj.repository)
+    ? {
+        id: expectNumber(obj.repository.id, "handoff.repository.id"),
+        name: expectString(obj.repository.name, "handoff.repository.name"),
+        default_branch: expectString(
+          obj.repository.default_branch,
+          "handoff.repository.default_branch"
+        ),
+        indexed_commit: expectNullableString(
+          obj.repository.indexed_commit,
+          "handoff.repository.indexed_commit"
+        ),
+      }
+    : null;
+
+  return {
+    schema_version: expectNumber(obj.schema_version, "handoff.schema_version"),
+    read_only: expectBoolean(obj.read_only, "handoff.read_only"),
+    phase5_execution_enabled: expectBoolean(
+      obj.phase5_execution_enabled,
+      "handoff.phase5_execution_enabled"
+    ),
+    investigation_id: expectNumber(obj.investigation_id, "handoff.investigation_id"),
+    incident_id: expectNumber(obj.incident_id, "handoff.incident_id"),
+    status: expectEnum<InvestigationStatus>(obj.status, VALID_INV_STATUSES, "handoff.status"),
+    confidence: expectEnum<InvestigationConfidence>(
+      obj.confidence,
+      VALID_INV_CONFIDENCES,
+      "handoff.confidence"
+    ),
+    selected_hypothesis:
+      obj.selected_hypothesis !== null && obj.selected_hypothesis !== undefined
+        ? parseInvestigationHypothesis(obj.selected_hypothesis)
+        : null,
+    evidence_refs: evRefsRaw.map((ref) => {
+      const rec = expectRecord(ref, "handoff.evidence_ref");
+      return {
+        evidence_id: expectString(rec.evidence_id, "handoff.evidence_ref.evidence_id"),
+        evidence_type: expectEnum<InvestigationEvidenceType>(
+          rec.evidence_type,
+          VALID_EVIDENCE_TYPES,
+          "handoff.evidence_ref.evidence_type"
+        ),
+        source_reference: expectString(
+          rec.source_reference,
+          "handoff.evidence_ref.source_reference"
+        ),
+        provenance_hash: expectString(rec.provenance_hash, "handoff.evidence_ref.provenance_hash"),
+      };
+    }),
+    repository: repoObj,
+    files: expectStringArray(obj.files, "handoff.files"),
+    symbols: expectStringArray(obj.symbols, "handoff.symbols"),
+    excerpts: excerptsRaw.map((ex) => {
+      const rec = expectRecord(ex, "handoff.excerpt");
+      return {
+        evidence_id: expectString(rec.evidence_id, "handoff.excerpt.evidence_id"),
+        evidence_type: expectEnum<InvestigationEvidenceType>(
+          rec.evidence_type,
+          VALID_EVIDENCE_TYPES,
+          "handoff.excerpt.evidence_type"
+        ),
+        file_path: expectNullableString(rec.file_path, "handoff.excerpt.file_path"),
+        start_line: expectNullableNumber(rec.start_line, "handoff.excerpt.start_line"),
+        end_line: expectNullableNumber(rec.end_line, "handoff.excerpt.end_line"),
+        excerpt: expectString(rec.excerpt, "handoff.excerpt.excerpt"),
+      };
+    }),
+    commits: expectStringArray(obj.commits, "handoff.commits"),
+    recommended_actions: expectStringArray(obj.recommended_actions, "handoff.recommended_actions"),
+    recommended_tests: expectStringArray(obj.recommended_tests, "handoff.recommended_tests"),
+    uncertainties: expectStringArray(obj.uncertainties, "handoff.uncertainties"),
+    security_notes: expectStringArray(obj.security_notes, "handoff.security_notes"),
+  };
+}
+
+export function parseInvestigationFeedback(raw: unknown): InvestigationFeedbackView {
+  const obj = expectRecord(raw, "InvestigationFeedbackView");
+  return {
+    id: expectNumber(obj.id, "feedback.id"),
+    investigation_id: expectNumber(obj.investigation_id, "feedback.investigation_id"),
+    hypothesis_id: expectNullableNumber(obj.hypothesis_id, "feedback.hypothesis_id"),
+    user_id: expectNumber(obj.user_id, "feedback.user_id"),
+    feedback_type: expectEnum<InvestigationFeedbackType>(
+      obj.feedback_type,
+      VALID_FEEDBACK_TYPES,
+      "feedback.feedback_type"
+    ),
+    comment: expectNullableString(obj.comment, "feedback.comment"),
+    created_at: expectNullableString(obj.created_at, "feedback.created_at"),
+  };
+}
+
+export function parseRepositoryView(raw: unknown): RepositoryView {
+  const obj = expectRecord(raw, "RepositoryView");
+  const pmRaw = expectObject(obj.path_mappings, "repository.path_mappings");
+  const path_mappings: Record<string, string> = {};
+  for (const [k, v] of Object.entries(pmRaw)) {
+    if (typeof v === "string") {
+      path_mappings[k] = v;
+    }
+  }
+  return {
+    id: expectNumber(obj.id, "repository.id"),
+    name: expectString(obj.name, "repository.name"),
+    provider: expectString(obj.provider, "repository.provider"),
+    default_branch: expectString(obj.default_branch, "repository.default_branch"),
+    indexed_commit: expectNullableString(obj.indexed_commit, "repository.indexed_commit"),
+    languages: expectStringArray(obj.languages, "repository.languages"),
+    index_status: expectEnum<RepositoryIndexStatus>(
+      obj.index_status,
+      VALID_REPO_STATUSES,
+      "repository.index_status"
+    ),
+    path_mappings,
+    last_indexed_at: expectNullableString(obj.last_indexed_at, "repository.last_indexed_at"),
+    last_error_class: expectNullableString(obj.last_error_class, "repository.last_error_class"),
+    created_by: expectNullableNumber(obj.created_by, "repository.created_by"),
+    created_at: expectNullableString(obj.created_at, "repository.created_at"),
+  };
+}
+
+export function parseRepositoryIndexTrigger(raw: unknown): RepositoryIndexTriggerResponse {
+  const obj = expectRecord(raw, "RepositoryIndexTriggerResponse");
+  return {
+    index_run_id: expectNumber(obj.index_run_id, "indexTrigger.index_run_id"),
+    repository_id: expectNumber(obj.repository_id, "indexTrigger.repository_id"),
+    commit_hash: expectString(obj.commit_hash, "indexTrigger.commit_hash"),
+    status: expectEnum<IndexRunStatus>(obj.status, VALID_INDEX_RUN_STATUSES, "indexTrigger.status"),
+  };
+}
+
+function parseIndexRun(raw: unknown): RepositoryIndexRunView {
+  const obj = expectRecord(raw, "RepositoryIndexRunView");
+  return {
+    id: expectNumber(obj.id, "indexRun.id"),
+    commit_hash: expectString(obj.commit_hash, "indexRun.commit_hash"),
+    status: expectEnum<IndexRunStatus>(obj.status, VALID_INDEX_RUN_STATUSES, "indexRun.status"),
+    files_scanned: expectNumber(obj.files_scanned, "indexRun.files_scanned"),
+    files_indexed: expectNumber(obj.files_indexed, "indexRun.files_indexed"),
+    files_skipped: expectNumber(obj.files_skipped, "indexRun.files_skipped"),
+    files_deleted: expectNumber(obj.files_deleted, "indexRun.files_deleted"),
+    chunks_upserted: expectNumber(obj.chunks_upserted, "indexRun.chunks_upserted"),
+    chunks_deleted: expectNumber(obj.chunks_deleted, "indexRun.chunks_deleted"),
+    error_class: expectNullableString(obj.error_class, "indexRun.error_class"),
+    started_at: expectNullableString(obj.started_at, "indexRun.started_at"),
+    finished_at: expectNullableString(obj.finished_at, "indexRun.finished_at"),
+  };
+}
+
+export function parseRepositoryIndexStatus(raw: unknown): RepositoryIndexStatusResponse {
+  const obj = expectRecord(raw, "RepositoryIndexStatusResponse");
+  return {
+    repository_id: expectNumber(obj.repository_id, "indexStatus.repository_id"),
+    name: expectString(obj.name, "indexStatus.name"),
+    index_status: expectEnum<RepositoryIndexStatus>(
+      obj.index_status,
+      VALID_REPO_STATUSES,
+      "indexStatus.index_status"
+    ),
+    indexed_commit: expectNullableString(obj.indexed_commit, "indexStatus.indexed_commit"),
+    last_indexed_at: expectNullableString(obj.last_indexed_at, "indexStatus.last_indexed_at"),
+    last_error_class: expectNullableString(obj.last_error_class, "indexStatus.last_error_class"),
+    latest_run:
+      obj.latest_run !== null && obj.latest_run !== undefined
+        ? parseIndexRun(obj.latest_run)
+        : null,
   };
 }

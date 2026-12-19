@@ -13,6 +13,8 @@ export type StreamStatus = StreamConnectionStatus;
 const NAV_ITEMS = [
   { href: "/", label: "Overview" },
   { href: "/incidents", label: "Incidents" },
+  { href: "/investigations", label: "Investigations" },
+  { href: "/repositories", label: "Repositories" },
   { href: "/services", label: "Services" },
   { href: "/rules", label: "Rules" },
   { href: "/telemetry", label: "Live Telemetry" },

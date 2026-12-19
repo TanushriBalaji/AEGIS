@@ -1,6 +1,6 @@
 # AEGIS Operations Dashboard
 
-Read-mostly Next.js (App Router) + TypeScript (strict) + Tailwind CSS operations dashboard for the **AEGIS** Phase 1–3 backend.
+Read-mostly Next.js (App Router) + TypeScript (strict) + Tailwind CSS operations dashboard for the **AEGIS** Phase 1–4 backend.
 
 ## Prerequisites
 
@@ -49,19 +49,23 @@ dashboard/
 │   │   ├── login/page.tsx        # OAuth2 password login form
 │   │   ├── page.tsx              # Operations Overview (KPIs, 30d resolved chart, health, live feed)
 │   │   ├── incidents/page.tsx    # Filtered, sorted, paginated incident list
-│   │   ├── incidents/[id]/page.tsx # Incident detail, correlation, timeline, RBAC actions
+│   │   ├── incidents/[id]/page.tsx # Incident detail, correlation, timeline, RBAC & Investigate actions
+│   │   ├── investigations/page.tsx # Phase 4 investigations list (filters, pagination, mode/confidence badges)
+│   │   ├── investigations/[id]/page.tsx # Phase 4 investigation detail (hypotheses, evidence, Git, handoff, cancel, feedback)
+│   │   ├── repositories/page.tsx # Phase 4 allowlisted repositories status & admin re-index/register
 │   │   ├── services/page.tsx     # Service health, observed edges, admin tier edit
 │   │   ├── rules/page.tsx        # Detection rules list (read-only analyst, versioned admin edit)
 │   │   └── telemetry/page.tsx    # Live telemetry stream (WS) + recent REST history + detail drawer
-│   ├── components/               # AppShell, ProtectedRoute, SeverityBadge, StatusBadge, Timestamp, TruncatableText
+│   ├── components/               # AppShell, ProtectedRoute, SeverityBadge, StatusBadge, InvestigationBadges, Timestamp, TruncatableText
 │   └── lib/
 │       ├── api/                  # OpenAPI generated types, defensive runtime parsers, typed API client
 │       ├── auth/                 # AuthProvider (memory + sessionStorage, 401/1008 expiry handling)
+│       ├── hooks/                # useInvestigationPolling (3s + backoff, aborts on unmount)
 │       └── ws/                   # IncidentStreamClient, IncidentStreamProvider, TelemetryStreamClient
 └── tests/
     ├── setup.ts                  # Testing Library + jest-dom setup
-    ├── unit/                     # Vitest component & security test suites
-    └── e2e/smoke.spec.ts         # Playwright live-stack smoke test
+    ├── unit/                     # Vitest component, polling, RBAC & security test suites
+    └── e2e/                      # Playwright live-stack smoke tests (Phase 3 + Phase 4)
 ```
 
 ## Scripts & Verification Commands

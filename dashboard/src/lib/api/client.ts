@@ -7,8 +7,18 @@ import {
   parseIncidentStatistics,
   parseIncidentTimelineEntry,
   parseIncidentView,
+  parseInvestigationEvidence,
+  parseInvestigationFeedback,
+  parseInvestigationHandoff,
+  parseInvestigationHypothesis,
+  parseInvestigationReport,
+  parseInvestigationSummary,
+  parseOffsetPage,
   parsePage,
   parseRelatedIncidentItem,
+  parseRepositoryIndexStatus,
+  parseRepositoryIndexTrigger,
+  parseRepositoryView,
   parseServiceDependencyEdge,
   parseServiceHealth,
   parseServiceRegistryItem,
@@ -25,8 +35,19 @@ import type {
   IncidentStatistics,
   IncidentTimelineEntry,
   IncidentView,
+  InvestigationEvidenceView,
+  InvestigationFeedbackType,
+  InvestigationFeedbackView,
+  InvestigationHandoffResponse,
+  InvestigationHypothesisView,
+  InvestigationReportResponse,
+  InvestigationSummary,
+  OffsetPageResponse,
   PageResponse,
   RelatedIncidentItem,
+  RepositoryIndexStatusResponse,
+  RepositoryIndexTriggerResponse,
+  RepositoryView,
   ServiceDependencyEdge,
   ServiceHealth,
   ServiceRegistryItem,
@@ -624,5 +645,188 @@ export const apiClient = {
       signal,
       parse: parseTelemetryEventsPage,
     });
+  },
+
+  // --- Phase 4: Investigations & Repositories ---
+
+  triggerInvestigation(
+    incidentId: number,
+    body?: { repository_id?: number; trigger_reason?: string; force?: boolean },
+    signal?: AbortSignal
+  ): Promise<InvestigationSummary> {
+    return apiRequest(`/api/v1/incidents/${encodeURIComponent(String(incidentId))}/investigate`, {
+      method: "POST",
+      body: body ?? { trigger_reason: "manual" },
+      signal,
+      parse: parseInvestigationSummary,
+    });
+  },
+
+  listInvestigations(
+    params: URLSearchParams,
+    signal?: AbortSignal
+  ): Promise<OffsetPageResponse<InvestigationSummary>> {
+    const qs = params.toString();
+    return apiRequest(`/api/v1/investigations${qs ? `?${qs}` : ""}`, {
+      signal,
+      parse: (raw) => parseOffsetPage(raw, parseInvestigationSummary, "InvestigationsPage"),
+    });
+  },
+
+  getInvestigation(investigationId: number, signal?: AbortSignal): Promise<InvestigationSummary> {
+    return apiRequest(`/api/v1/investigations/${encodeURIComponent(String(investigationId))}`, {
+      signal,
+      parse: parseInvestigationSummary,
+    });
+  },
+
+  getInvestigationHypotheses(
+    investigationId: number,
+    limit = 50,
+    offset = 0,
+    signal?: AbortSignal
+  ): Promise<OffsetPageResponse<InvestigationHypothesisView>> {
+    const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) }).toString();
+    return apiRequest(
+      `/api/v1/investigations/${encodeURIComponent(String(investigationId))}/hypotheses?${qs}`,
+      {
+        signal,
+        parse: (raw) => parseOffsetPage(raw, parseInvestigationHypothesis, "HypothesesPage"),
+      }
+    );
+  },
+
+  getInvestigationEvidence(
+    investigationId: number,
+    limit = 50,
+    offset = 0,
+    signal?: AbortSignal
+  ): Promise<OffsetPageResponse<InvestigationEvidenceView>> {
+    const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) }).toString();
+    return apiRequest(
+      `/api/v1/investigations/${encodeURIComponent(String(investigationId))}/evidence?${qs}`,
+      {
+        signal,
+        parse: (raw) => parseOffsetPage(raw, parseInvestigationEvidence, "EvidencePage"),
+      }
+    );
+  },
+
+  getInvestigationReport(
+    investigationId: number,
+    signal?: AbortSignal
+  ): Promise<InvestigationReportResponse> {
+    return apiRequest(
+      `/api/v1/investigations/${encodeURIComponent(String(investigationId))}/report`,
+      {
+        signal,
+        parse: parseInvestigationReport,
+      }
+    );
+  },
+
+  getInvestigationHandoff(
+    investigationId: number,
+    signal?: AbortSignal
+  ): Promise<InvestigationHandoffResponse> {
+    return apiRequest(
+      `/api/v1/investigations/${encodeURIComponent(String(investigationId))}/handoff`,
+      {
+        signal,
+        parse: parseInvestigationHandoff,
+      }
+    );
+  },
+
+  submitInvestigationFeedback(
+    investigationId: number,
+    body: {
+      feedback_type: InvestigationFeedbackType;
+      hypothesis_id?: number | null;
+      comment?: string | null;
+    },
+    signal?: AbortSignal
+  ): Promise<InvestigationFeedbackView> {
+    return apiRequest(
+      `/api/v1/investigations/${encodeURIComponent(String(investigationId))}/feedback`,
+      {
+        method: "POST",
+        body,
+        signal,
+        parse: parseInvestigationFeedback,
+      }
+    );
+  },
+
+  cancelInvestigation(
+    investigationId: number,
+    signal?: AbortSignal
+  ): Promise<InvestigationSummary> {
+    return apiRequest(
+      `/api/v1/investigations/${encodeURIComponent(String(investigationId))}/cancel`,
+      {
+        method: "POST",
+        signal,
+        parse: parseInvestigationSummary,
+      }
+    );
+  },
+
+  listRepositories(
+    limit = 50,
+    offset = 0,
+    signal?: AbortSignal
+  ): Promise<OffsetPageResponse<RepositoryView>> {
+    const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) }).toString();
+    return apiRequest(`/api/v1/repositories?${qs}`, {
+      signal,
+      parse: (raw) => parseOffsetPage(raw, parseRepositoryView, "RepositoriesPage"),
+    });
+  },
+
+  registerRepository(
+    body: { name: string; default_branch?: string; path_mappings?: Record<string, string> },
+    signal?: AbortSignal
+  ): Promise<RepositoryView> {
+    return apiRequest("/api/v1/repositories", {
+      method: "POST",
+      body,
+      signal,
+      parse: parseRepositoryView,
+    });
+  },
+
+  getRepository(repositoryId: number, signal?: AbortSignal): Promise<RepositoryView> {
+    return apiRequest(`/api/v1/repositories/${encodeURIComponent(String(repositoryId))}`, {
+      signal,
+      parse: parseRepositoryView,
+    });
+  },
+
+  triggerRepositoryIndex(
+    repositoryId: number,
+    signal?: AbortSignal
+  ): Promise<RepositoryIndexTriggerResponse> {
+    return apiRequest(
+      `/api/v1/repositories/${encodeURIComponent(String(repositoryId))}/index`,
+      {
+        method: "POST",
+        signal,
+        parse: parseRepositoryIndexTrigger,
+      }
+    );
+  },
+
+  getRepositoryIndexStatus(
+    repositoryId: number,
+    signal?: AbortSignal
+  ): Promise<RepositoryIndexStatusResponse> {
+    return apiRequest(
+      `/api/v1/repositories/${encodeURIComponent(String(repositoryId))}/index-status`,
+      {
+        signal,
+        parse: parseRepositoryIndexStatus,
+      }
+    );
   },
 };
