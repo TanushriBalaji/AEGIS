@@ -32,6 +32,7 @@ os.environ["LLM_MODEL"] = ""
 os.environ["OPENAI_API_KEY"] = ""
 os.environ["INVESTIGATION_REPO_ROOT"] = "/repos"
 os.environ["QDRANT_URL"] = "http://qdrant:6333"
+os.environ["REMEDIATION_HANDOFF_SIGNING_KEY"] = "test-only-remediation-handoff-signing-key-32-bytes+"
 
 from collections.abc import Generator  # noqa: E402
 

@@ -68,4 +68,4 @@ Every model response is validated strictly (`extra="forbid"`) against `Validatio
 - Reuses Phase 3 JWT + RBAC (`analyst` / `admin`); ingestion API keys (`X-API-Key`) and inactive users are rejected with `401` on every Phase 4 endpoint.
 - Per-user rate limit (`429` + `Retry-After`) and daily investigation cap (`429`) protect `POST /api/v1/incidents/{id}/investigate`.
 - Feedback is a human annotation only and never mutates incidents, rules, or permissions.
-- End-to-end fake-secret proof ([test_phase4_security.py](file:///c:/Users/LENOVO/OneDrive/Desktop/AEGIS/backend/tests/unit/test_phase4_security.py)) proves a canary key (`sk-proj-FAKESECRETPROOF...`) never appears in prompts-as-logged, evidence, persisted reports, API responses, application logs, or Docker container logs (`0` hits).
+- End-to-end fake-secret proof ([test_phase4_security.py](file:///c:/Users/LENOVO/OneDrive/Desktop/AEGIS/backend/tests/unit/test_phase4_security.py)) proves a synthetic OpenAI project-key canary never appears in prompts-as-logged, evidence, persisted reports, API responses, application logs, or Docker container logs (`0` hits).

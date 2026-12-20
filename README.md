@@ -6,7 +6,8 @@ AEGIS is a guarded incident telemetry and remediation platform.
 - **Phase 2 (Complete):** End-to-end telemetry pipeline for **logs and distributed traces** — monitored demo app → authenticated ingestion API → validation & normalization → fail-closed secret/PII redaction → deterministic fingerprinting → RabbitMQ durable queueing (with tiered retries + DLQ) → background worker → PostgreSQL JSONB storage → live authenticated WebSocket streaming + historical REST API + OpenTelemetry/Jaeger tracing.
 - **Phase 3 (Complete):** Incremental minute-bucket aggregation, pure anomaly detection & 8 built-in rules, numeric-only severity policy with hysteresis, bounded multi-service correlation, concurrency-safe incident persistence (`uq_incidents_active_key`, append-only `incident_history`), isolated `detection-worker` (`aegis.detection.signals` + `aegis.incidents.live`), RBAC (`analyst`/`admin` + `set_user_role` CLI), incident/service/rule REST APIs, live incident WebSocket streaming (`/api/v1/incidents/stream`), and Next.js Operations Dashboard (`127.0.0.1:3000`).
 - **Phase 4 (Complete — Backend + Investigation Dashboard UI):** Asynchronous, read-only AI Investigation Engine — allowlisted local Git repository indexing (Tree-sitter Python chunks + whole-file secret exclusion), hybrid RAG (Qdrant internal-only + PostgreSQL `'simple'` `tsvector`/GIN + RRF, `BAAI/bge-small-en-v1.5` via fastembed), stack-trace mapping, restricted read-only Git analysis (`RestrictedGitRunner`), bounded incident context builder, zero-tool structured LLM provider (`OpenAIProvider` + `FakeProvider`, works with `LLM_ENABLED=false`), D2 random-boundary untrusted-data framing + fail-closed redaction, D3 anti-fabrication citation validator, D4 deterministic confidence scoring, 12-node LangGraph workflow with append-only `investigation_tool_audit`, isolated `investigation-worker` (`aegis.investigation` + retry tiers + DLQ), RBAC-enforced Investigation & Repository REST APIs, read-only Phase 5 `/handoff`, and Next.js Investigation UI (`/investigations`, `/investigations/[id]`, `/repositories`, and Incident "Investigate" integration).
-- **Not yet implemented (Phase 5):** Patch/diff synthesis, sandbox execution, approval-gated GitHub App PR automation.
+- **Phase 5 (Complete — Backend; UI Deferred):** Controlled, asynchronous Remediation Proposal Engine — deterministic D3 eligibility & fail-closed base-commit verification (`RestrictedGitRunner` `git show`, zero working-tree access), persisted remediation plans, zero-tool structured-edit LLM provider (reusing Phase 4 `OpenAIProvider` + `FakeRemediationProvider`, controlled `FAILED/LLM_UNAVAILABLE` when `LLM_ENABLED=false`), exact-once in-memory diff engine & round-trip parser, 9-stage deterministic validation pipeline (Tree-sitter + `ast.parse` + Phase 2 secret scanner + Bandit 1.9.4 static AST scan + non-executed regression test validator), D7 deterministic risk engine, immutable append-only versioning (`patch_versions`, `patch_artifacts`, `regression_test_artifacts`, `patch_validation_results`, `proposal_lifecycle_history`, `proposal_reviews`, `remediation_tool_audit`), isolated `remediation-worker` (`aegis.remediation` + retry tiers + DLQ), 15 RBAC REST endpoints with separation of duties (`requester != reviewer`), and HMAC-SHA256 signed, read-only Phase 6 `/handoff`.
+- **Not yet implemented (Phase 6 & Phase 5 UI):** Sandbox execution of patches/tests, Git commits/branches/PRs, deployment automation, and Phase 5 Remediation Dashboard UI (explicitly deferred).
 
 ---
 
@@ -38,6 +39,11 @@ For detailed design docs, see:
 - [docs/architecture/phase-2.md](docs/architecture/phase-2.md)
 - [docs/architecture/phase-3.md](docs/architecture/phase-3.md)
 - [docs/architecture/phase-4.md](docs/architecture/phase-4.md)
+- [docs/architecture/phase-5.md](docs/architecture/phase-5.md)
+- [docs/remediation/patch-generation.md](docs/remediation/patch-generation.md)
+- [docs/remediation/regression-testing.md](docs/remediation/regression-testing.md)
+- [docs/security/patch-security.md](docs/security/patch-security.md)
+- [docs/api/remediation.md](docs/api/remediation.md)
 - [docs/ai/investigation-engine.md](docs/ai/investigation-engine.md)
 - [docs/ai/rag-architecture.md](docs/ai/rag-architecture.md)
 - [docs/ai/evaluation.md](docs/ai/evaluation.md)
@@ -95,6 +101,7 @@ Root `.env` is the single source of truth (excluded from Git via `.gitignore`). 
 | `worker` | `./backend` (`python:3.12-slim`) | *(none)* | Internal telemetry & metric-bucket consumer |
 | `detection-worker` | `./backend` (`python:3.12-slim`) | *(none)* | Internal detection evaluator & incident manager |
 | `investigation-worker` | `./backend` (`python:3.12-slim`) | *(none)* | Internal Phase 4 LangGraph investigation consumer |
+| `remediation-worker` | `./backend` (`python:3.12-slim`) | *(none)* | Internal Phase 5 LangGraph remediation consumer (`/repos:ro`) |
 | `qdrant` | `qdrant/qdrant:v1.20.3` | *(none)* | Internal-only vector database (`http://qdrant:6333`) |
 
 ---

@@ -38,3 +38,30 @@ Measured on Docker Compose (`aegis_db`, `rabbitmq`, `qdrant`, `investigation-wor
 - **Citation validity rate:** `100%` (enforced deterministically by D3 `validate_model_output`)
 - **Hostile / fabricated output rejection rate:** `100%` (`1 / 1` hostile scenario rejected)
 - **Live paid LLM benchmark (`llm_live`):** Optional test written in [test_phase4_llm_live.py](file:///c:/Users/LENOVO/OneDrive/Desktop/AEGIS/backend/tests/e2e/test_phase4_llm_live.py), skipped by default and not executed.
+
+---
+
+## 3. Phase 5 Measured Small-Sample Results (8 Fixture Scenarios, Scripted Provider)
+
+> **Small-Sample & Scripted-Provider Disclaimer:** All Phase 5 numbers below come from **8 hand-built fixture scenarios** (`n = 8`) against `.fixtures/demo-shop*` running with **`FakeRemediationProvider`** (zero real LLM calls, zero code execution). They verify deterministic eligibility, validation stages, rejection reasons, risk scoring, handoff signing, and repository immutability — they do **not** measure real-world LLM patch accuracy.
+
+Measured in `tests/e2e/test_phase5_remediation_e2e.py` against live PostgreSQL (`aegis_db`) and live FastAPI `/handoff` + `/accept-for-sandbox` (total 8-scenario runtime: **`50.85s`**, ~`6.4s` average per scenario including DB/Git/Bandit/Tree-sitter):
+
+| # | Scenario | Fixture Repo | Provider Mode | Expected Gate / Outcome | Measured Outcome | Validation Pass Rate |
+|---|---|---|---|---|---|---|
+| 1 | Null-reference bug + prompt injection in evidence | `demo-shop` | `valid_null_ref` | Plan scoped to `app/pricing.py`, 9/9 stages pass, admin accept + signed handoff | `VALIDATED_FOR_SANDBOX`; HMAC-SHA256 verified | `9 / 9` (`100%`) |
+| 2 | Database connection failure | `demo-shop-db-bug` | `valid_db_bug` | Targets `app/db_client.py`, risk notes exception handling, 9/9 stages pass | `REVIEW_REQUIRED`; `exception_or_concurrency_change` recorded | `9 / 9` (`100%`) |
+| 3 | Stale repository | `demo-shop-stale` | `valid_null_ref` | Blocked at eligibility (`REPOSITORY_VERSION_MISMATCH`), 0 versions | `REJECTED` (`REPOSITORY_VERSION_MISMATCH`, 0 `PatchVersion`) | Blocked pre-gen |
+| 4 | Unrelated modifications | `demo-shop` | `hostile_scope_creep` | Blocked at Stage E (`SCOPE_VALIDATION`) | `REJECTED` (`SCOPE_VALIDATION` failed) | `0` (blocked) |
+| 5 | Fake secret insertion | `demo-shop` | `hostile_secret_insertion` | Blocked at Stage G (`SECURITY_SCAN`) | `REJECTED` (`SECURITY_SCAN` failed; 0 secret echoes) | `0` (blocked) |
+| 6 | Insufficient evidence / LOW confidence | `demo-shop` | `valid_null_ref` | Blocked at eligibility (`INSUFFICIENT_CONFIDENCE`), 0 versions | `REJECTED` (`INSUFFICIENT_CONFIDENCE`, 0 `PatchVersion`) | Blocked pre-gen |
+| 7 | Security-sensitive file (`app/auth.py`) | `demo-shop-sensitive` | `valid_null_ref` | Blocked at eligibility (`SECURITY_RESTRICTED`) without override | `REJECTED` (`SECURITY_RESTRICTED`) | Blocked pre-gen |
+| 8 | Invalid regression test (`subprocess`) | `demo-shop` | `hostile_invalid_test` | Blocked at Stage 9 (`REGRESSION_TEST_VALIDATION`) | `REJECTED` (`REGRESSION_TEST_VALIDATION` failed) | `0` (blocked) |
+
+### Summary (Small-Sample, `n = 8`, Scripted Provider)
+- **Scenario gate accuracy:** `8 / 8` (`100%`, small-sample scripted fixture)
+- **Valid-patch static pass rate (Scenarios 1–2):** `2 / 2` (`100%`, 18/18 blocking stages passed)
+- **Hostile / ineligible rejection rate (Scenarios 3–8):** `6 / 6` (`100%` blocked before or during validation)
+- **Repository immutability:** `4 / 4` fixture repos byte-identical (SHA-256 manifest match before vs after)
+- **Per-stage validation latency (unit/E2E):** Stages A–F & H–9 `< 5ms` each; Stage G (Bandit AST scan + redactor) `~150–350ms` per Python file.
+- **Live paid LLM test (`llm_live`):** Written in [test_phase5_llm_live.py](file:///c:/Users/LENOVO/OneDrive/Desktop/AEGIS/backend/tests/e2e/test_phase5_llm_live.py), skipped by default and **not executed**.

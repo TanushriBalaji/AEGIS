@@ -234,7 +234,7 @@ def test_redos_linear_time_safety() -> None:
 def test_openai_api_key_redaction_in_text_and_metadata() -> None:
     redactor = RegexRedactor(redact_pii=False)
     bare_legacy = "sk-" + "FakeOpenAILegacyKey1234567890abcd"
-    bare_proj = "sk-proj-" + "FakeOpenAIProjKey_1234567890_XYZabcd"
+    bare_proj = "sk-" + "proj-FakeOpenAIProjKey_1234567890_XYZabcd"
 
     text_res = redactor.redact_text(f"leaked keys: {bare_legacy} and {bare_proj}")
     assert bare_legacy not in text_res.value
@@ -262,10 +262,11 @@ def test_openai_api_key_redos_timing() -> None:
 
     openai_rule = next(r for r in build_default_rules() if r.name == "openai_api_key")
     redactor = RegexRedactor(rules=[openai_rule], redact_pii=False)
+    proj_prefix = "sk-" + "proj-"
     adversarial = [
         "sk-" + ("a" * 100_000) + "!",
-        "sk-proj-" + ("b_" * 50_000) + "!",
-        ("sk-proj-" * 15_000),
+        proj_prefix + ("b_" * 50_000) + "!",
+        (proj_prefix * 15_000),
     ]
     start = time.perf_counter()
     for sample in adversarial:

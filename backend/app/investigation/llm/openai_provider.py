@@ -102,7 +102,8 @@ class OpenAIProvider:
         except Exception as exc:
             raise LLMProviderError(f"OpenAI model verification failed: {type(exc).__name__}") from exc
 
-    def generate_structured(self, request: LLMRequest) -> LLMResponse:
+    def generate_json_object(self, request: LLMRequest) -> tuple[dict[str, Any], LLMUsage, float]:
+        """Shared zero-tool JSON object generation with model verification, retries, and cost tracking."""
         if not self._verified:
             self.verify_model()
 
@@ -136,10 +137,8 @@ class OpenAIProvider:
                 except json.JSONDecodeError as exc:
                     raise LLMInvalidOutputError("Model output was not valid JSON") from exc
 
-                try:
-                    structured = StructuredInvestigationOutput.model_validate(parsed_json)
-                except ValidationError as exc:
-                    raise LLMInvalidOutputError("Model output failed strict schema validation") from exc
+                if not isinstance(parsed_json, dict):
+                    raise LLMInvalidOutputError("Model output must be a JSON object")
 
                 raw_usage = getattr(completion, "usage", None)
                 p_tokens = int(getattr(raw_usage, "prompt_tokens", 0) or 0)
@@ -163,14 +162,7 @@ class OpenAIProvider:
                         "latency_ms": latency_ms,
                     },
                 )
-                return LLMResponse(
-                    output=structured,
-                    provider_name=self.provider_name,
-                    model_name=self._model_name,
-                    prompt_version=request.prompt_version,
-                    usage=usage,
-                    latency_ms=latency_ms,
-                )
+                return parsed_json, usage, latency_ms
             except LLMInvalidOutputError:
                 raise
             except openai.AuthenticationError as exc:
@@ -192,3 +184,19 @@ class OpenAIProvider:
 
         assert last_error is not None
         raise last_error
+
+    def generate_structured(self, request: LLMRequest) -> LLMResponse:
+        parsed_json, usage, latency_ms = self.generate_json_object(request)
+        try:
+            structured = StructuredInvestigationOutput.model_validate(parsed_json)
+        except ValidationError as exc:
+            raise LLMInvalidOutputError("Model output failed strict schema validation") from exc
+
+        return LLMResponse(
+            output=structured,
+            provider_name=self.provider_name,
+            model_name=self._model_name,
+            prompt_version=request.prompt_version,
+            usage=usage,
+            latency_ms=latency_ms,
+        )

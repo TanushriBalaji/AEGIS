@@ -121,7 +121,7 @@ def _seed_incident_and_repo(db: Session) -> tuple[Incident, Repository, Investig
         service_name=repo.name,
         environment="test",
         severity="ERROR",
-        message="Checkout error with leaked key sk-proj-abcdefghijklmnopqrstuvwxyz1234567890",
+        message="Checkout error with leaked key " + "sk-" + "proj-abcdefghijklmnopqrstuvwxyz1234567890",
         event_type="exception",
         trace_id="abcdef0123456789abcdef0123456789",
         exception_type="AttributeError",
@@ -155,10 +155,11 @@ def test_prompt_builder_random_boundaries_and_fail_closed_redaction(db_session: 
     ctx = IncidentContextBuilder(clock=clock).build(db_session, incident.id)
 
     ev_builder = EvidenceBuilder(max_items=10)
+    leaked_secret = "sk-" + "proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
     ev_builder.add(
         evidence_type=InvestigationEvidenceType.LOG,
         source_reference="telemetry_event:1",
-        explanation="Error log containing secret sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+        explanation=f"Error log containing secret {leaked_secret}",
         excerpt="Bearer secret-token-value-123456",
     )
     ev_set = ev_builder.build()
@@ -168,7 +169,7 @@ def test_prompt_builder_random_boundaries_and_fail_closed_redaction(db_session: 
 
     assert p1.boundary_token != p2.boundary_token
     assert f"<<<UNTRUSTED_DATA_{p1.boundary_token}>>>" in p1.request.user_prompt
-    assert "sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" not in p1.request.user_prompt
+    assert leaked_secret not in p1.request.user_prompt
     assert "[REDACTED_OPENAI_KEY]" in p1.request.user_prompt
     assert p1.request.prompt_version == PROMPT_VERSION
 

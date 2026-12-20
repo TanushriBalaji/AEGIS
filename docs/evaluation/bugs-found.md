@@ -1,4 +1,4 @@
-# Bugs Found & Fixed (Phases 3–4) and Known Limitations
+# Bugs Found & Fixed (Phases 3–5) and Known Limitations
 
 ## Bugs Found and Fixed
 
@@ -15,6 +15,14 @@
 | Phase 4 / M8 | Handoff citation filtering (`investigation_routes.py`) | `/handoff` copied `code_references` / `commit_hashes` directly from hypothesis row | Hardened `/handoff` to intersect files and commits strictly against validated `InvestigationEvidence` rows. |
 | Phase 4 / M9 | Deterministic no-LLM fallback (`graph.py`) | Fallback cited only `probable_causal_location` (`app/store.py`), omitting `exception_location` (`app/pricing.py`) | Updated fallback to cite both `exception_location` and `probable_causal_location` (deduplicated, mapped & validated chunks only). |
 | Phase 4 / M9 | Defense-in-depth evidence redaction (`evidence.py`) | Raw unredacted text passed directly to `EvidenceBuilder` was not re-redacted before storage | Added `RegexRedactor` inside `EvidenceBuilder.add(...)` before hashing and persisting explanations/excerpts. |
+| Phase 5 / M3 | Dotfile prefix normalization (`sensitive_policy.py`) | `.lstrip("./")` stripped the leading dot from `.github/workflows/deploy.yml` and `.env`, bypassing forbidden-path matching | Replaced `.lstrip("./")` with `while norm.startswith("./"): norm = norm[2:]`. |
+| Phase 5 / M3 | Sensitive-path substring false positive (`sensitive_policy.py`) | Substring check matched short pattern `'ci'` inside `app/pricing.py` | Switched to path-segment/word-token matching (exact token match + prefix match only for `len(pattern) >= 4`). |
+| Phase 5 / M3 | Fixture variant commit hooks (`create_fixture_repo.py`) | Variant commits triggered the sentinel `.git/hooks/pre-commit` script under sandboxed Windows Git | Passed `-c core.hooksPath=NUL\|/dev/null` in `_git()` inside `scripts/create_fixture_repo.py`. |
+| Phase 5 / M4 | Unified diff without trailing newline (`diff_engine.py`) | `difflib.unified_diff` concatenated `-old` and `+new` onto a single line when files lacked a trailing `\n`, breaking round-trip parsing | Emitted standard `\ No newline at end of file` markers in the diff builder and updated `parse_unified_diff` to strip the trailing `\n` from the preceding hunk line. |
+| Phase 5 / M5 | NUL byte silently stripped from paths (`schemas.py`) | `FileEditDraft.clean_path` ran `_CONTROL_CHAR_RE.sub("", value)`, silently turning `app/bad\x00.py` into `app/bad.py` instead of rejecting it | Added explicit `if "\x00" in value: raise ValueError(...)` before control-character sanitization. |
+| Phase 5 / M5 | Bandit temporary filename sanitization (`validation_pipeline.py`) | `_run_bandit_static_scan` embedded `Path(rel_path).name` into `/tmp/aegis_bandit_*/` filenames, crashing on untrusted NUL-bearing paths | Switched temp files to synthetic `target_{idx}.py` names mapped back to `rel_path` in memory. |
+| Phase 5 / M7 | SQLite partial unique index mismatch (`remediation.py`) | `uq_remediation_proposals_active_scope` set `postgresql_where` without `sqlite_where`, making SQLite unit tests treat the index as unfiltered across terminal statuses | Added matching `sqlite_where=...` to `RemediationProposal.__table_args__` (zero change to PostgreSQL/Alembic). |
+| Phase 5 / M7 | OneDrive / server-restart file corruption (`backend/app/main.py`) | After an unexpected host/server restart, `backend/app/main.py` was zero-filled (4,357 NUL bytes) | Restored clean `HEAD:backend/app/main.py` from Git, re-applied Phase 5 router/limiter/transport additions, and verified zero other corrupted `.py` files across `backend/app/`. |
 
 ---
 
@@ -24,4 +32,11 @@
 2. **Single hand-built fixture calibration:** Git suspicious-commit weights and Phase 4 E2E evaluation numbers were calibrated and measured on a single hand-built fixture repository (`.fixtures/demo-shop`, 4 commits) and have not been benchmarked on diverse production repositories.
 3. **Retained test data in `aegis_db`:** E2E tests use `e2e-<random>-*` services marked `is_test=True` and never delete rows, so `users`, `incidents`, `telemetry_events`, and `investigations` accumulate across E2E runs.
 4. **Evaluation time growing with registered services:** Phase 3 detection evaluation scales with the number of registered services in `service_registry` and can experience `service_registry` row-lock contention under concentrated single-service ingestion bursts (see [docs/architecture/phase-3.md](../architecture/phase-3.md)).
-5. **Dashboard UI deferred (Milestone 11):** Investigation UI pages are intentionally deferred to a separate frontend step.
+5. **Dashboard UI deferred:** Phase 5 Remediation Proposal UI pages (Milestone 10) are intentionally deferred to a separate frontend step.
+6. **Unexecuted patches mean unproven correctness (Phase 5):** Phase 5 validates syntax, scope, security, and regression tests statically only; runtime correctness and test pass/fail are unproven until Phase 6 sandbox execution.
+7. **Semgrep and Gitleaks not used (Phase 5):** Static security scanning relies on Phase 2 `RegexRedactor` secret patterns, Bandit 1.9.4, and Tree-sitter/`ast.parse` rules rather than heavier external rule engines.
+8. **Real LLM required for patch generation and never executed live here:** Unlike Phase 4, Phase 5 has no template fallback (`LLM_ENABLED=false` ends `FAILED` with `LLM_UNAVAILABLE`); all Phase 5 tests ran with `FakeRemediationProvider` (the optional `llm_live` test was written but never executed).
+9. **Single hand-built fixtures & tuned thresholds:** Phase 5 E2E scenarios ran against 4 hand-built fixture variants (`.fixtures/demo-shop*`); mass-reformatting (`>80%` of `>=20` lines & `>30` changed lines) and D7 risk thresholds (`0.25 / 0.50 / 0.75`) are tuned defaults not yet calibrated on production corpora.
+10. **Strict sensitive-path over-matching:** Token prefix matching (`len >= 4`) intentionally errs on the side of safety (e.g., `app/tokenizer.py` matches `token`), which can trigger false-positive `SECURITY_RESTRICTED` flags requiring admin override.
+11. **Signing key rotation:** `REMEDIATION_HANDOFF_SIGNING_KEY` supports a single active key; rotating with `--rotate` immediately invalidates previously issued unverified handoffs (multi-key keyring rotation is deferred to Phase 6).
+12. **OneDrive workspace corruption risk:** Keeping the working tree under OneDrive with concurrent Docker bind mounts and host restarts can risk file-lock contention or zero-filled files (as observed in the `main.py` incident); keep `git config gc.auto 0` and verify `git status` after restarts.

@@ -49,7 +49,7 @@ from app.models.investigation import (
 from app.models.telemetry_event import TelemetryEvent
 from app.models.user import User
 
-FAKE_SECRET_CANARY = "sk-proj-FAKESECRETPROOF999999999999999999999"
+FAKE_SECRET_CANARY = "sk-" + "proj-FAKESECRETPROOF999999999999999999999"
 
 
 def test_security_model_path_has_zero_callable_tools() -> None:

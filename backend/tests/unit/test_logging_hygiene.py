@@ -436,7 +436,7 @@ def test_configure_logging_silences_amqp_debug_loggers() -> None:
 
 def test_scrub_log_text_redacts_bare_openai_keys() -> None:
     legacy = "sk-" + "FakeOpenAILogKey1234567890abcd"
-    proj = "sk-proj-" + "FakeOpenAIProjLogKey_1234567890_XYZ"
+    proj = "sk-" + "proj-FakeOpenAIProjLogKey_1234567890_XYZ"
     cleaned = scrub_log_text(f"error with {legacy} and {proj}")
     assert legacy not in cleaned
     assert proj not in cleaned

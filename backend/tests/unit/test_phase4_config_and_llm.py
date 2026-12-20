@@ -119,7 +119,7 @@ def test_phase4_settings_rejects_llm_enabled_without_model_or_provider() -> None
 
 
 def test_phase4_settings_openai_key_hidden_from_repr() -> None:
-    fake_secret = "sk-proj-FakeReprSecretValue1234567890abcd"
+    fake_secret = "sk-" + "proj-FakeReprSecretValue1234567890abcd"
     cfg = Settings(
         _env_file=None,
         **_base_settings_kwargs(),

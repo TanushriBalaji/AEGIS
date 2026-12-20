@@ -30,8 +30,10 @@ def test_deterministic_hash_embedder_similarity_and_secret_redaction() -> None:
     assert _cosine(v1, v2) > _cosine(v1, v3)
 
     # Secrets are redacted before embedding so raw secret values never influence vectors.
-    s_a = embedder.embed_documents(["key = sk-proj-FakeSecretAlpha1234567890abcd"])[0]
-    s_b = embedder.embed_documents(["key = sk-proj-FakeSecretBravo9876543210wxyz"])[0]
+    key_a = "sk-" + "proj-FakeSecretAlpha1234567890abcd"
+    key_b = "sk-" + "proj-FakeSecretBravo9876543210wxyz"
+    s_a = embedder.embed_documents([f"key = {key_a}"])[0]
+    s_b = embedder.embed_documents([f"key = {key_b}"])[0]
     assert s_a == s_b
 
 

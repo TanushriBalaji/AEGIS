@@ -142,6 +142,53 @@ class Settings(BaseSettings):
     embedding_batch_size: int = Field(default=32, gt=0, le=256)
     embedding_similarity_threshold: float = Field(default=0.25, ge=0.0, le=1.0)
 
+    # Phase 5: Remediation proposal engine & budgets (non-secret defaults)
+    remediation_max_files: int = Field(default=5, gt=0, le=50)
+    remediation_max_changed_lines: int = Field(default=200, gt=0, le=2000)
+    remediation_max_patch_bytes: int = Field(default=65_536, gt=0, le=524_288)
+    remediation_max_generation_attempts: int = Field(default=3, gt=0, le=10)
+    remediation_max_llm_calls: int = Field(default=2, gt=0, le=10)
+    remediation_max_prompt_tokens: int = Field(default=12_000, gt=0, le=100_000)
+    remediation_max_output_tokens: int = Field(default=4_000, gt=0, le=32_000)
+    remediation_max_prompt_bytes: int = Field(default=98_304, gt=0, le=524_288)
+    remediation_wall_clock_timeout_seconds: int = Field(default=180, gt=0, le=600)
+    remediation_max_graph_steps: int = Field(default=20, gt=0, le=100)
+    remediation_rate_limit_per_minute: int = Field(default=10, gt=0, le=300)
+    remediation_daily_cap_per_user: int = Field(default=25, gt=0, le=1000)
+    remediation_worker_concurrency: int = Field(default=2, gt=0, le=16)
+    remediation_max_source_file_bytes: int = Field(default=262_144, gt=0, le=2_097_152)
+    remediation_require_separate_reviewer: bool = True
+    remediation_allowed_extensions: str = Field(
+        default=".py,.pyi,.md,.txt,.json,.yaml,.yml,.toml",
+        min_length=1,
+    )
+    remediation_forbidden_paths: str = Field(
+        default=(
+            ".github/,.gitlab-ci.yml,.circleci/,Jenkinsfile,"
+            "Dockerfile,docker-compose,k8s/,kubernetes/,helm/,terraform/,.tf,deploy/,"
+            "requirements.txt,requirements-,pyproject.toml,setup.py,setup.cfg,"
+            "poetry.lock,Pipfile.lock,uv.lock,package.json,package-lock.json,pnpm-lock.yaml,yarn.lock,"
+            ".env,.pem,.key,.p12,.pfx,.crt,id_rsa,id_ed25519,secrets/,"
+            "alembic/versions/,migrations/"
+        ),
+        min_length=1,
+    )
+    remediation_sensitive_path_patterns: str = Field(
+        default=(
+            "auth,authorization,rbac,permission,crypto,cipher,token,jwt,"
+            "payment,billing,secret,credential,migration,alembic,deploy,ci,workflow,k8s,terraform"
+        ),
+        min_length=1,
+    )
+    remediation_sensitive_symbol_patterns: str = Field(
+        default=(
+            "auth,login,password,token,jwt,secret,encrypt,decrypt,sign,verify_signature,"
+            "payment,charge,refund,grant,revoke,drop_table,truncate,delete_all"
+        ),
+        min_length=1,
+    )
+    remediation_handoff_signing_key: str | None = Field(default=None, repr=False)
+
     @field_validator(
         "database_url",
         "rabbitmq_url",
@@ -153,6 +200,10 @@ class Settings(BaseSettings):
         "qdrant_collection_prefix",
         "embedding_model",
         "embedding_cache_dir",
+        "remediation_allowed_extensions",
+        "remediation_forbidden_paths",
+        "remediation_sensitive_path_patterns",
+        "remediation_sensitive_symbol_patterns",
     )
     @classmethod
     def validate_non_blank(cls, value: str) -> str:
@@ -168,6 +219,18 @@ class Settings(BaseSettings):
             return None
         cleaned = value.strip()
         return cleaned or None
+
+    @field_validator("remediation_handoff_signing_key")
+    @classmethod
+    def validate_remediation_handoff_signing_key(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if len(cleaned.encode("utf-8")) < 32:
+            raise ValueError("remediation_handoff_signing_key must be at least 32 bytes long")
+        return cleaned
 
     @field_validator("jwt_secret_key")
     @classmethod
@@ -222,6 +285,42 @@ class Settings(BaseSettings):
             for origin in self.ws_allowed_origins.split(",")
             if origin.strip()
         ]
+
+    @property
+    def remediation_allowed_extensions_tuple(self) -> tuple[str, ...]:
+        items: list[str] = []
+        for part in self.remediation_allowed_extensions.split(","):
+            cleaned = part.strip().lower()
+            if not cleaned:
+                continue
+            if not cleaned.startswith("."):
+                cleaned = f".{cleaned}"
+            items.append(cleaned)
+        return tuple(items)
+
+    @property
+    def remediation_forbidden_paths_tuple(self) -> tuple[str, ...]:
+        return tuple(
+            part.strip()
+            for part in self.remediation_forbidden_paths.split(",")
+            if part.strip()
+        )
+
+    @property
+    def remediation_sensitive_path_patterns_tuple(self) -> tuple[str, ...]:
+        return tuple(
+            part.strip().lower()
+            for part in self.remediation_sensitive_path_patterns.split(",")
+            if part.strip()
+        )
+
+    @property
+    def remediation_sensitive_symbol_patterns_tuple(self) -> tuple[str, ...]:
+        return tuple(
+            part.strip().lower()
+            for part in self.remediation_sensitive_symbol_patterns.split(",")
+            if part.strip()
+        )
 
 
 @lru_cache

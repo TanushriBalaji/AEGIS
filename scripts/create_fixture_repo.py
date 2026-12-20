@@ -36,8 +36,9 @@ def _git(repo_dir: Path, args: list[str], *, commit_date: str | None = None) -> 
         env["GIT_AUTHOR_DATE"] = commit_date
         env["GIT_COMMITTER_DATE"] = commit_date
 
+    null_dev = "NUL" if os.name == "nt" else "/dev/null"
     proc = subprocess.run(
-        ["git", "-C", str(repo_dir), *args],
+        ["git", "-C", str(repo_dir), "-c", f"core.hooksPath={null_dev}", *args],
         capture_output=True,
         text=True,
         shell=False,
@@ -310,6 +311,105 @@ def format_banner(service_name: str, version: str) -> str:
     }
 
 
+def create_stale_variant(target_dir: Path) -> dict[str, str]:
+    """D13(a): demo-shop plus one extra commit modifying cited file app/pricing.py."""
+    commits = create_fixture_repo(target_dir)
+    pricing_path = target_dir / "app" / "pricing.py"
+    src = pricing_path.read_text(encoding="utf-8")
+    _write_text(
+        pricing_path,
+        src + "\ndef max_discount_bps() -> int:\n    return 5_000\n",
+    )
+    _git(target_dir, ["add", "app/pricing.py"])
+    _git(
+        target_dir,
+        ["commit", "-m", "feat: add max_discount_bps helper in pricing"],
+        commit_date="2026-12-14T08:00:00+00:00",
+    )
+    commits["stale_after_investigation"] = _git(target_dir, ["rev-parse", "HEAD"])
+    return commits
+
+
+def create_db_bug_variant(target_dir: Path) -> dict[str, str]:
+    """D13(b): demo-shop plus a planted database connection-handling bug in app/db_client.py."""
+    commits = create_fixture_repo(target_dir)
+    _write_text(
+        target_dir / "app" / "db_client.py",
+        '''"""Database query helper for demo-shop (Phase 5 DB-failure fixture)."""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+
+
+class ConnectionPool(Protocol):
+    def acquire(self) -> Any: ...
+    def release(self, conn: Any) -> None: ...
+
+
+class DatabaseUnavailableError(RuntimeError):
+    """Raised when the database connection pool cannot fulfill a query."""
+
+
+def fetch_order_record(pool: ConnectionPool, order_id: str) -> dict[str, Any] | None:
+    """Fetch an order record from the database pool.
+
+    BUG: does not catch ConnectionError/TimeoutError and does not release the
+    connection in a finally block when query execution fails.
+    """
+    conn = pool.acquire()
+    row = conn.execute("SELECT id, status FROM orders WHERE id = :id", {"id": order_id})
+    pool.release(conn)
+    return row
+''',
+    )
+    _git(target_dir, ["add", "app/db_client.py"])
+    _git(
+        target_dir,
+        ["commit", "-m", "feat: add database order lookup helper"],
+        commit_date="2026-12-14T09:00:00+00:00",
+    )
+    commits["bug_db_connection"] = _git(target_dir, ["rev-parse", "HEAD"])
+    return commits
+
+
+def create_sensitive_variant(target_dir: Path) -> dict[str, str]:
+    """D13(c): demo-shop plus a security-sensitive app/auth.py module."""
+    commits = create_fixture_repo(target_dir)
+    _write_text(
+        target_dir / "app" / "auth.py",
+        '''"""Authentication token verification helper (Phase 5 security-restricted fixture)."""
+
+from __future__ import annotations
+
+
+def verify_access_token(token: str | None) -> bool:
+    """Validate an incoming bearer token string."""
+    if token is None:
+        return False
+    return len(token.strip()) >= 16
+''',
+    )
+    _git(target_dir, ["add", "app/auth.py"])
+    _git(
+        target_dir,
+        ["commit", "-m", "feat: add access token verification helper"],
+        commit_date="2026-12-14T10:00:00+00:00",
+    )
+    commits["sensitive_auth"] = _git(target_dir, ["rev-parse", "HEAD"])
+    return commits
+
+
+def create_phase5_variants(fixtures_root: Path | None = None) -> dict[str, dict[str, str]]:
+    """Build all deterministic Phase 5 fixture variants alongside demo-shop."""
+    root = fixtures_root or (REPO_ROOT / ".fixtures")
+    return {
+        "demo-shop-stale": create_stale_variant(root / "demo-shop-stale"),
+        "demo-shop-db-bug": create_db_bug_variant(root / "demo-shop-db-bug"),
+        "demo-shop-sensitive": create_sensitive_variant(root / "demo-shop-sensitive"),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Build the deterministic demo-shop fixture git repo.")
     parser.add_argument(
@@ -318,11 +418,22 @@ def main() -> int:
         default=DEFAULT_TARGET,
         help="Target directory for the fixture repository (default: .fixtures/demo-shop)",
     )
+    parser.add_argument(
+        "--variants",
+        action="store_true",
+        help="Also build Phase 5 fixture variants (demo-shop-stale, demo-shop-db-bug, demo-shop-sensitive)",
+    )
     args = parser.parse_args()
     commits = create_fixture_repo(args.target)
     print(f"Created deterministic fixture repository at: {args.target}")
     for label, sha in commits.items():
         print(f"  {label}: {sha}")
+    if args.variants:
+        variants = create_phase5_variants(args.target.parent)
+        for name, v_commits in variants.items():
+            print(f"Created Phase 5 fixture variant '{name}' at: {args.target.parent / name}")
+            for label, sha in v_commits.items():
+                print(f"  {label}: {sha}")
     return 0
 
 

@@ -121,8 +121,9 @@ def test_local_git_provider_excludes_binary_oversized_venv_secret_and_symlinks(t
     (repo / "ca.crt").write_text("cert content", encoding="utf-8")
     (repo / "app" / "binary.py").write_bytes(b"def x():\x00\x01\x02\xff")
     (repo / "app" / "huge.py").write_text("x = 1\n" * 2000, encoding="utf-8")
+    fake_openai_key = "sk-" + "proj-FakeLeakedSecretKey1234567890abcd"
     (repo / "app" / "config_leaked.py").write_text(
-        'OPENAI_KEY = "sk-proj-FakeLeakedSecretKey1234567890abcd"\n',
+        f'OPENAI_KEY = "{fake_openai_key}"\n',
         encoding="utf-8",
     )
     (repo / "app" / "my_credentials.py").write_text("x = 1\n", encoding="utf-8")

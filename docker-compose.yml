@@ -165,6 +165,36 @@ services:
       retries: 12
       start_period: 10s
 
+  remediation-worker:
+    build: ./backend
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/${RABBITMQ_VHOST}
+      OTEL_ENABLED: "false"
+      INVESTIGATION_REPO_ROOT: /repos
+      QDRANT_URL: http://qdrant:6333
+      EMBEDDING_CACHE_DIR: /var/cache/aegis/fastembed
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+      - ${INVESTIGATION_REPO_ROOT:-./.fixtures}:/repos:ro
+      - aegis_embedding_cache:/var/cache/aegis/fastembed
+    command: python -m app.workers.remediation_worker
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, time; st = os.stat('/tmp/aegis_remediation_worker_heartbeat'); assert (time.time() - st.st_mtime) < 20"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
   demo-app:
     build: ./monitored-demo-app
     ports:
