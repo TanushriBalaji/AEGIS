@@ -65,3 +65,22 @@ Measured in `tests/e2e/test_phase5_remediation_e2e.py` against live PostgreSQL (
 - **Repository immutability:** `4 / 4` fixture repos byte-identical (SHA-256 manifest match before vs after)
 - **Per-stage validation latency (unit/E2E):** Stages A–F & H–9 `< 5ms` each; Stage G (Bandit AST scan + redactor) `~150–350ms` per Python file.
 - **Live paid LLM test (`llm_live`):** Written in [test_phase5_llm_live.py](file:///c:/Users/LENOVO/OneDrive/Desktop/AEGIS/backend/tests/e2e/test_phase5_llm_live.py), skipped by default and **not executed**.
+
+---
+
+## Phase 6 Sandbox Offline Scanner Timings (Small-Sample, Cold Image Start)
+
+Measured on Docker Desktop (WSL2, `aegis-sandbox-scanner:1.0.0`, 2.88 GB image, `network_mode=none`, read-only rootfs, Semgrep `1.116.0` + Gitleaks `8.24.2` + Trivy `0.77.0` offline DB; `pip-audit` not run offline):
+- **5-scenario S6 offline scanner suite (9 total scanner container runs across baseline + patched pairs + crash probe):** `186.05s` wall-clock (~`20.7s` per scanner container run / ~`41s` per baseline+patched pair on cold start, dominated by Semgrep startup and Trivy offline DB load).
+
+### Phase 6 End-to-End Validation Timings (Small Sample, Scripted Patches Only)
+
+> **Caveat:** Measurements below are from a **small sample** (9 scripted scenarios against the single hand-built `.fixtures/demo-shop` repository on Docker Desktop WSL2, zero live LLM calls, `isolation_mode=docker_hardened_dev`).
+
+| Stage / Suite | Measured Wall-Clock | Notes |
+|---|---|---|
+| Full valid-patch pipeline (`test_s7_real_docker_orchestrator_end_to_end_demo_shop`) | `~57–63s` | Checkout (`git archive`), 4 pytest containers (baseline/patched regression + full suite), 2 offline scanner containers (Semgrep + Gitleaks + Trivy), report & cleanup |
+| Single pytest sandbox stage (`BASELINE_TESTING` / `REGRESSION_TESTING`) | `~2–4s` | Prebuilt `aegis-sandbox-python-demo-shop:1.0.0` (253 MB), `network_mode=none` |
+| Offline scanner pair (`baseline` + `patched`, `aegis-sandbox-scanner:1.0.0`, 2.88 GB) | `~41s` (~`20.7s` / tree) | Semgrep `1.116.0` + Gitleaks `8.24.2` + Trivy `0.77.0` offline DB; `pip-audit` skipped (requires network) |
+| Full S9 10-test E2E + leak-proof + secret-isolation suite (`test_phase6_s9_e2e_and_security.py`) | `276.71s` (`4m36s`) | All 9 scenarios + sandbox secret-isolation probe: 10/10 passed, 0 container-log leaks, 0 leftover containers/volumes |
+| Standalone full Phase 6 sandbox suite (31 tests pre-S9) | `255.64s` (`4m15s`) | 14 isolation + 9 checkout/pytest + 5 scanners + 3 worker lifecycle: 31/31 passed |

@@ -59,6 +59,25 @@ from app.models.remediation import (
 )
 from app.models.telemetry_event import TelemetryEvent
 from app.models.user import User
+from app.models.validation import (
+    ACTIVE_VALIDATION_STATUSES,
+    ExecutionLifecycleHistory,
+    FindingComparisonStatus,
+    FindingSeverity,
+    RegressionClassification,
+    SandboxAuditEvent,
+    SandboxExecution,
+    SandboxExecutionStatus,
+    SecurityFinding,
+    TestCaseOutcome,
+    TestCaseResult,
+    TestExecution,
+    TestRunKind,
+    ValidationLifecycleStatus,
+    ValidationOutcome,
+    ValidationReport,
+    ValidationRun,
+)
 
 __all__ = [
     "CodeChunk",
@@ -116,4 +135,21 @@ __all__ = [
     "TelemetryEvent",
     "User",
     "ValidationStage",
+    "ACTIVE_VALIDATION_STATUSES",
+    "ExecutionLifecycleHistory",
+    "FindingComparisonStatus",
+    "FindingSeverity",
+    "RegressionClassification",
+    "SandboxAuditEvent",
+    "SandboxExecution",
+    "SandboxExecutionStatus",
+    "SecurityFinding",
+    "TestCaseOutcome",
+    "TestCaseResult",
+    "TestExecution",
+    "TestRunKind",
+    "ValidationLifecycleStatus",
+    "ValidationOutcome",
+    "ValidationReport",
+    "ValidationRun",
 ]

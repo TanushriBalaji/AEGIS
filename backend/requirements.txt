@@ -15,6 +15,7 @@ click==8.5.1
 colorama==0.4.6
 distro==1.9.0
 dnspython==2.9.2
+docker==7.2.0
 email-validator==2.4.0
 fastapi==0.167.0
 fastembed==0.10.0

@@ -1,0 +1,87 @@
+rules:
+  - id: aegis.python.security.eval-usage
+    patterns:
+      - pattern: eval(...)
+    message: Use of eval() executes arbitrary code and is forbidden in patches.
+    languages: [python]
+    severity: ERROR
+
+  - id: aegis.python.security.exec-usage
+    patterns:
+      - pattern: exec(...)
+    message: Use of exec() executes arbitrary code and is forbidden in patches.
+    languages: [python]
+    severity: ERROR
+
+  - id: aegis.python.security.os-system
+    patterns:
+      - pattern-either:
+          - pattern: os.system(...)
+          - pattern: os.popen(...)
+    message: Shell execution via os.system/os.popen is forbidden.
+    languages: [python]
+    severity: ERROR
+
+  - id: aegis.python.security.subprocess-shell-true
+    patterns:
+      - pattern-either:
+          - pattern: subprocess.run(..., shell=True, ...)
+          - pattern: subprocess.Popen(..., shell=True, ...)
+          - pattern: subprocess.call(..., shell=True, ...)
+          - pattern: subprocess.check_call(..., shell=True, ...)
+          - pattern: subprocess.check_output(..., shell=True, ...)
+    message: Subprocess invocation with shell=True enables command injection.
+    languages: [python]
+    severity: ERROR
+
+  - id: aegis.python.security.pickle-deserialization
+    patterns:
+      - pattern-either:
+          - pattern: pickle.loads(...)
+          - pattern: pickle.load(...)
+    message: Unsafe pickle deserialization can lead to arbitrary code execution.
+    languages: [python]
+    severity: ERROR
+
+  - id: aegis.python.security.yaml-unsafe-load
+    patterns:
+      - pattern: yaml.load($X)
+    message: yaml.load() without SafeLoader allows arbitrary object instantiation.
+    languages: [python]
+    severity: ERROR
+
+  - id: aegis.python.security.tls-verify-disabled
+    patterns:
+      - pattern-either:
+          - pattern: requests.$METHOD(..., verify=False, ...)
+          - pattern: httpx.$METHOD(..., verify=False, ...)
+          - pattern: ssl._create_unverified_context(...)
+    message: Disabling TLS certificate verification exposes traffic to MITM attacks.
+    languages: [python]
+    severity: ERROR
+
+  - id: aegis.python.security.sql-string-format
+    patterns:
+      - pattern-either:
+          - pattern: $CUR.execute(f"...")
+          - pattern: $CUR.execute("..." % ...)
+          - pattern: $CUR.execute("...".format(...))
+    message: Dynamic SQL query string construction risks SQL injection.
+    languages: [python]
+    severity: WARNING
+
+  - id: aegis.python.security.weak-hash
+    patterns:
+      - pattern-either:
+          - pattern: hashlib.md5(...)
+          - pattern: hashlib.sha1(...)
+    message: Weak cryptographic hash function (MD5/SHA1).
+    languages: [python]
+    severity: WARNING
+
+  - id: aegis.python.security.world-writable-chmod
+    patterns:
+      - pattern: os.chmod($P, 0o777)
+    message: World-writable file permissions (0o777) are unsafe.
+    languages: [python]
+    severity: ERROR

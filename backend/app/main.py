@@ -12,6 +12,7 @@ from app.api.remediation_routes import router as remediation_router
 from app.api.routes import router
 from app.api.stream_routes import stream_router
 from app.api.telemetry_routes import telemetry_router
+from app.api.validation_routes import router as validation_router
 from app.core.config import settings
 from app.core.logging import configure_logging
 from app.ingestion.middleware import MaxBodySizeMiddleware
@@ -20,6 +21,7 @@ from app.ingestion.service import sanitize_validation_errors
 from app.messaging.investigation_topology import InvestigationTransport
 from app.messaging.publisher import RabbitMQTelemetryPublisher
 from app.messaging.remediation_topology import RemediationTransport
+from app.messaging.validation_topology import ValidationTransport
 from app.streaming.incident_live import IncidentLiveStream, incident_stream_router
 from app.streaming.live_subscriber import LiveTelemetrySubscriber
 from app.streaming.ws_manager import WebSocketStreamManager
@@ -43,9 +45,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.remediation_rate_limiter = TokenBucketRateLimiter(
         requests_per_minute=settings.remediation_rate_limit_per_minute
     )
+    app.state.validation_rate_limiter = TokenBucketRateLimiter(
+        requests_per_minute=settings.validation_rate_limit_per_minute
+    )
     publisher = RabbitMQTelemetryPublisher()
     investigation_transport = InvestigationTransport()
     remediation_transport = RemediationTransport()
+    validation_transport = ValidationTransport()
     ws_manager = WebSocketStreamManager()
     live_subscriber = LiveTelemetrySubscriber(ws_manager)
     incident_live_stream = IncidentLiveStream()
@@ -56,6 +62,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.remediation_transport = (
         remediation_transport if settings.app_env.lower() != "test" else None
+    )
+    app.state.validation_transport = (
+        validation_transport if settings.app_env.lower() != "test" else None
     )
     app.state.ws_manager = ws_manager
     app.state.live_subscriber = live_subscriber
@@ -76,6 +85,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         await live_subscriber.stop()
         await incident_live_stream.stop()
+        await validation_transport.close()
         await remediation_transport.close()
         await investigation_transport.close()
         await publisher.close()
@@ -108,6 +118,7 @@ app.include_router(router)
 app.include_router(detection_router)
 app.include_router(investigation_router)
 app.include_router(remediation_router)
+app.include_router(validation_router)
 app.include_router(telemetry_router)
 app.include_router(stream_router)
 app.include_router(incident_stream_router)

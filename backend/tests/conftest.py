@@ -12,6 +12,8 @@ if "_AEGIS_ORIG_DEMO_API_KEY" not in os.environ and "DEMO_APP_INGEST_API_KEY" in
     os.environ["_AEGIS_ORIG_DEMO_API_KEY"] = os.environ["DEMO_APP_INGEST_API_KEY"]
 if "_AEGIS_ORIG_APP_ENV" not in os.environ and "APP_ENV" in os.environ:
     os.environ["_AEGIS_ORIG_APP_ENV"] = os.environ["APP_ENV"]
+if "_AEGIS_ORIG_REMEDIATION_HANDOFF_SIGNING_KEY" not in os.environ and "REMEDIATION_HANDOFF_SIGNING_KEY" in os.environ:
+    os.environ["_AEGIS_ORIG_REMEDIATION_HANDOFF_SIGNING_KEY"] = os.environ["REMEDIATION_HANDOFF_SIGNING_KEY"]
 
 # Configure safe dummy environment variables before importing the application.
 os.environ["APP_NAME"] = "AEGIS"

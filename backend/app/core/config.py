@@ -189,6 +189,49 @@ class Settings(BaseSettings):
     )
     remediation_handoff_signing_key: str | None = Field(default=None, repr=False)
 
+    # Phase 6: Sandbox Execution & Patch Validation (non-secret defaults)
+    sandbox_docker_proxy_url: str = Field(default="tcp://docker-socket-proxy:2375", min_length=1)
+    sandbox_docker_timeout_seconds: int = Field(default=30, gt=0, le=300)
+    aegis_sandbox_require_gvisor: bool = False
+    sandbox_default_profile: str = Field(default="python-demo-shop", min_length=1)
+    sandbox_allowed_profiles: str = Field(
+        default="python-demo-shop,python-3.12-base",
+        min_length=1,
+    )
+    sandbox_python_profile_image: str = Field(
+        default="aegis-sandbox-python-demo-shop:1.0.0",
+        min_length=1,
+    )
+    sandbox_scanner_image: str = Field(
+        default="aegis-sandbox-scanner:1.0.0",
+        min_length=1,
+    )
+    sandbox_user_uid: int = Field(default=65534, gt=0, le=65534)
+    sandbox_user_gid: int = Field(default=65534, gt=0, le=65534)
+    sandbox_cpu_quota_cores: float = Field(default=1.0, gt=0.0, le=8.0)
+    sandbox_memory_mb: int = Field(default=512, ge=256, le=4096)
+    sandbox_tmpfs_tmp_mb: int = Field(default=64, ge=16, le=512)
+    sandbox_workspace_mb: int = Field(default=128, ge=32, le=1024)
+    sandbox_scanner_memory_mb: int = Field(default=1024, ge=512, le=4096)
+    sandbox_pids_limit: int = Field(default=128, ge=16, le=1024)
+    sandbox_ulimit_nofile: int = Field(default=256, ge=64, le=4096)
+    sandbox_ulimit_fsize_bytes: int = Field(default=10_485_760, ge=1_048_576, le=104_857_600)
+    sandbox_checkout_timeout_seconds: int = Field(default=30, gt=0, le=300)
+    sandbox_regression_test_timeout_seconds: int = Field(default=60, gt=0, le=300)
+    sandbox_full_suite_timeout_seconds: int = Field(default=120, gt=0, le=600)
+    sandbox_scanner_timeout_seconds: int = Field(default=120, gt=0, le=600)
+    sandbox_max_execution_lifetime_seconds: int = Field(default=600, ge=60, le=3600)
+    sandbox_max_log_bytes: int = Field(default=131_072, ge=4096, le=1_048_576)
+    sandbox_max_archive_bytes: int = Field(default=52_428_800, ge=1_048_576, le=209_715_200)
+    sandbox_max_archive_files: int = Field(default=5000, ge=100, le=50_000)
+    sandbox_max_concurrent_executions: int = Field(default=2, ge=1, le=16)
+    validation_max_concurrent_per_user: int = Field(default=2, ge=1, le=16)
+    validation_max_concurrent_per_repo: int = Field(default=1, ge=1, le=8)
+    validation_rate_limit_per_minute: int = Field(default=10, gt=0, le=300)
+    validation_daily_cap_per_user: int = Field(default=25, gt=0, le=1000)
+    validation_worker_concurrency: int = Field(default=2, gt=0, le=16)
+    validation_reconciler_interval_seconds: int = Field(default=60, ge=10, le=3600)
+
     @field_validator(
         "database_url",
         "rabbitmq_url",
@@ -204,6 +247,11 @@ class Settings(BaseSettings):
         "remediation_forbidden_paths",
         "remediation_sensitive_path_patterns",
         "remediation_sensitive_symbol_patterns",
+        "sandbox_docker_proxy_url",
+        "sandbox_default_profile",
+        "sandbox_allowed_profiles",
+        "sandbox_python_profile_image",
+        "sandbox_scanner_image",
     )
     @classmethod
     def validate_non_blank(cls, value: str) -> str:
@@ -272,6 +320,13 @@ class Settings(BaseSettings):
                 raise ValueError("llm_model must be configured when llm_enabled is true")
             if self.llm_provider == "openai" and not (self.openai_api_key and self.openai_api_key.strip()):
                 raise ValueError("openai_api_key must be set when llm_provider is 'openai' and llm_enabled is true")
+        if self.sandbox_tmpfs_tmp_mb + self.sandbox_workspace_mb + 128 > self.sandbox_memory_mb:
+            raise ValueError(
+                "sandbox_memory_mb must exceed sandbox_tmpfs_tmp_mb + sandbox_workspace_mb by at least 128 MiB"
+            )
+        allowed_profiles = self.sandbox_allowed_profiles_tuple
+        if self.sandbox_default_profile.strip() not in allowed_profiles:
+            raise ValueError("sandbox_default_profile must be listed in sandbox_allowed_profiles")
         return self
 
     @property
@@ -319,6 +374,14 @@ class Settings(BaseSettings):
         return tuple(
             part.strip().lower()
             for part in self.remediation_sensitive_symbol_patterns.split(",")
+            if part.strip()
+        )
+
+    @property
+    def sandbox_allowed_profiles_tuple(self) -> tuple[str, ...]:
+        return tuple(
+            part.strip()
+            for part in self.sandbox_allowed_profiles.split(",")
             if part.strip()
         )
 

@@ -7,7 +7,8 @@ AEGIS is a guarded incident telemetry and remediation platform.
 - **Phase 3 (Complete):** Incremental minute-bucket aggregation, pure anomaly detection & 8 built-in rules, numeric-only severity policy with hysteresis, bounded multi-service correlation, concurrency-safe incident persistence (`uq_incidents_active_key`, append-only `incident_history`), isolated `detection-worker` (`aegis.detection.signals` + `aegis.incidents.live`), RBAC (`analyst`/`admin` + `set_user_role` CLI), incident/service/rule REST APIs, live incident WebSocket streaming (`/api/v1/incidents/stream`), and Next.js Operations Dashboard (`127.0.0.1:3000`).
 - **Phase 4 (Complete — Backend + Investigation Dashboard UI):** Asynchronous, read-only AI Investigation Engine — allowlisted local Git repository indexing (Tree-sitter Python chunks + whole-file secret exclusion), hybrid RAG (Qdrant internal-only + PostgreSQL `'simple'` `tsvector`/GIN + RRF, `BAAI/bge-small-en-v1.5` via fastembed), stack-trace mapping, restricted read-only Git analysis (`RestrictedGitRunner`), bounded incident context builder, zero-tool structured LLM provider (`OpenAIProvider` + `FakeProvider`, works with `LLM_ENABLED=false`), D2 random-boundary untrusted-data framing + fail-closed redaction, D3 anti-fabrication citation validator, D4 deterministic confidence scoring, 12-node LangGraph workflow with append-only `investigation_tool_audit`, isolated `investigation-worker` (`aegis.investigation` + retry tiers + DLQ), RBAC-enforced Investigation & Repository REST APIs, read-only Phase 5 `/handoff`, and Next.js Investigation UI (`/investigations`, `/investigations/[id]`, `/repositories`, and Incident "Investigate" integration).
 - **Phase 5 (Complete — Backend; UI Deferred):** Controlled, asynchronous Remediation Proposal Engine — deterministic D3 eligibility & fail-closed base-commit verification (`RestrictedGitRunner` `git show`, zero working-tree access), persisted remediation plans, zero-tool structured-edit LLM provider (reusing Phase 4 `OpenAIProvider` + `FakeRemediationProvider`, controlled `FAILED/LLM_UNAVAILABLE` when `LLM_ENABLED=false`), exact-once in-memory diff engine & round-trip parser, 9-stage deterministic validation pipeline (Tree-sitter + `ast.parse` + Phase 2 secret scanner + Bandit 1.9.4 static AST scan + non-executed regression test validator), D7 deterministic risk engine, immutable append-only versioning (`patch_versions`, `patch_artifacts`, `regression_test_artifacts`, `patch_validation_results`, `proposal_lifecycle_history`, `proposal_reviews`, `remediation_tool_audit`), isolated `remediation-worker` (`aegis.remediation` + retry tiers + DLQ), 15 RBAC REST endpoints with separation of duties (`requester != reviewer`), and HMAC-SHA256 signed, read-only Phase 6 `/handoff`.
-- **Not yet implemented (Phase 6 & Phase 5 UI):** Sandbox execution of patches/tests, Git commits/branches/PRs, deployment automation, and Phase 5 Remediation Dashboard UI (explicitly deferred).
+- **Phase 6 (Complete — Backend; UI Deferred):** Controlled, offline Sandbox Execution & Patch Validation — independent HMAC-SHA256 verification of Phase 5 handoffs + DB acceptance/separation-of-duties checks, restricted Docker socket proxy (`tecnativa/docker-socket-proxy:0.3.0`, internal `aegis_sandbox_control` network only, zero Docker access for `backend` or other workers), single container creation point with fail-closed post-create inspect (`container_runtime.py`), non-root read-only rootfs + size-capped tmpfs `/tmp` & `/workspace` + `network_mode=none`, read-only `git archive` checkout + pure-Python patch application & SHA-256 verification, baseline vs patched regression & full-suite `pytest` with JUnit XML parsing, offline Semgrep + Gitleaks + Trivy scanning (`pip-audit` explicitly recorded as skipped offline), deterministic D9 decision engine (`docker_hardened_dev` capped at `VERIFIED_WITH_WARNINGS`), isolated `sandbox-worker` (`aegis.validation` + retry tiers + DLQ + periodic `aegis.sandbox=1` reconciler), 14 RBAC REST endpoints, and HMAC-SHA256 signed read-only Phase 7 `/handoff`.
+- **Not yet implemented (Phase 7 & Phase 5/6 UI):** GitHub branches/PRs, merging, deployment automation, Profile D (networked service integration), and Phase 5/6 Dashboard UI pages (explicitly deferred).
 
 ---
 
@@ -40,6 +41,12 @@ For detailed design docs, see:
 - [docs/architecture/phase-3.md](docs/architecture/phase-3.md)
 - [docs/architecture/phase-4.md](docs/architecture/phase-4.md)
 - [docs/architecture/phase-5.md](docs/architecture/phase-5.md)
+- [docs/architecture/phase-6.md](docs/architecture/phase-6.md)
+- [docs/security/sandbox-threat-model.md](docs/security/sandbox-threat-model.md)
+- [docs/security/sandbox-hardening.md](docs/security/sandbox-hardening.md)
+- [docs/validation/validation-engine.md](docs/validation/validation-engine.md)
+- [docs/validation/validation-outcomes.md](docs/validation/validation-outcomes.md)
+- [docs/api/validations.md](docs/api/validations.md)
 - [docs/remediation/patch-generation.md](docs/remediation/patch-generation.md)
 - [docs/remediation/regression-testing.md](docs/remediation/regression-testing.md)
 - [docs/security/patch-security.md](docs/security/patch-security.md)
@@ -280,6 +287,9 @@ Set-Location dashboard
 $env:PLAYWRIGHT_TEST_EMAIL = "<analyst@example.com>"
 $env:PLAYWRIGHT_TEST_PASSWORD = "<password>"
 npm run test:e2e
+
+# 7. Phase 6 real-container sandbox isolation, checkout, test & offline scanner suite (inside sandbox-worker)
+docker compose exec -T sandbox-worker pytest -m sandbox -v
 ```
 
 > **Warning — Live E2E Test Side Effects:**

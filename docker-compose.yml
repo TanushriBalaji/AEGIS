@@ -195,6 +195,85 @@ services:
       retries: 12
       start_period: 10s
 
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    environment:
+      # Minimal allowlist for Phase 6 sandbox lifecycle; all other Docker API groups are denied (0).
+      CONTAINERS: 1
+      POST: 1
+      ALLOW_START: 1
+      ALLOW_STOP: 1
+      ALLOW_RESTARTS: 0
+      ALLOW_RENAME: 0
+      VOLUMES: 1
+      NETWORKS: 1
+      INFO: 1
+      VERSION: 1
+      PING: 1
+      AUTH: 0
+      BUILD: 0
+      COMMIT: 0
+      CONFIGS: 0
+      DISTRIBUTION: 0
+      EVENTS: 0
+      EXEC: 0
+      GRPC: 0
+      IMAGES: 0
+      NODES: 0
+      PLUGINS: 0
+      SECRETS: 0
+      SERVICES: 0
+      SESSION: 0
+      SWARM: 0
+      SYSTEM: 0
+      TASKS: 0
+      DISABLE_IPV6: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - aegis_sandbox_control
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:2375/_ping | grep -q OK"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
+  sandbox-worker:
+    build: ./backend
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/${RABBITMQ_VHOST}
+      OTEL_ENABLED: "false"
+      INVESTIGATION_REPO_ROOT: /repos
+      SANDBOX_DOCKER_PROXY_URL: tcp://docker-socket-proxy:2375
+    depends_on:
+      db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      docker-socket-proxy:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+      - ${INVESTIGATION_REPO_ROOT:-./.fixtures}:/repos:ro
+    networks:
+      - default
+      - aegis_sandbox_control
+    command: python -m app.workers.sandbox_worker
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, time; st = os.stat('/tmp/aegis_sandbox_worker_heartbeat'); assert (time.time() - st.st_mtime) < 20"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
   demo-app:
     build: ./monitored-demo-app
     ports:
@@ -271,3 +350,8 @@ volumes:
   aegis_qdrant_data:
   aegis_embedding_cache:
   dashboard_node_modules:
+
+networks:
+  default:
+  aegis_sandbox_control:
+    internal: true

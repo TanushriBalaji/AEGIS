@@ -29,6 +29,8 @@ ALLOWLISTED_SUBCOMMANDS: frozenset[str] = frozenset(
     }
 )
 
+ARCHIVE_ALLOWLISTED_SUBCOMMANDS: frozenset[str] = ALLOWLISTED_SUBCOMMANDS | frozenset({"archive"})
+
 _DIFF_LIKE_SUBCOMMANDS: frozenset[str] = frozenset({"diff", "show", "log"})
 _COMMIT_HASH_RE = re.compile(r"^[0-9a-f]{7,40}$")
 _COMMIT_RANGE_RE = re.compile(r"^[0-9a-f]{7,40}\.\.[0-9a-f]{7,40}$")
@@ -36,6 +38,7 @@ _COMMIT_RANGE_RE = re.compile(r"^[0-9a-f]{7,40}\.\.[0-9a-f]{7,40}$")
 _FORBIDDEN_ARG_PREFIXES = (
     "--upload-pack",
     "--exec",
+    "--remote",
     "--ext-diff",
     "--textconv",
     "--output=",
@@ -55,6 +58,7 @@ _FORBIDDEN_EXACT_ARGS = frozenset(
     {
         "--output",
         "-o",
+        "--remote",
         "--ext-diff",
         "--textconv",
         "-c",
@@ -142,8 +146,16 @@ class RestrictedGitRunner:
             max_output_bytes if max_output_bytes is not None else cfg.investigation_git_max_output_bytes
         )
 
-    def _validate_args(self, subcommand: str, args: Sequence[str], repo_path: Path) -> list[str]:
-        if subcommand not in ALLOWLISTED_SUBCOMMANDS:
+    def _validate_args(
+        self,
+        subcommand: str,
+        args: Sequence[str],
+        repo_path: Path,
+        *,
+        allow_archive: bool = False,
+    ) -> list[str]:
+        allowed = ARCHIVE_ALLOWLISTED_SUBCOMMANDS if allow_archive else ALLOWLISTED_SUBCOMMANDS
+        if subcommand not in allowed:
             raise GitSecurityError(f"Git subcommand '{subcommand}' is not in the read-only allowlist")
 
         validated: list[str] = []
@@ -248,3 +260,61 @@ class RestrictedGitRunner:
             return res.stdout.strip() == "commit"
         except (GitSecurityError, GitRunnerError):
             return False
+
+    def archive_commit_tar(
+        self,
+        repo_name: str,
+        commit_hash: str,
+        *,
+        max_bytes: int | None = None,
+        timeout_seconds: int | None = None,
+    ) -> bytes:
+        """Export a commit tree as an in-memory tar stream via read-only ``git archive`` (no .git/hooks)."""
+        safe_sha = validate_commit_hash(commit_hash)
+        repo_path = self._provider.resolve_repo_path(repo_name)
+        safe_args = self._validate_args("archive", ["--format=tar", safe_sha], repo_path, allow_archive=True)
+
+        null_dev = _null_device()
+        cmd: list[str] = [
+            "git",
+            "-C",
+            str(repo_path),
+            "-c",
+            f"core.hooksPath={null_dev}",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "protocol.file.allow=never",
+            "--no-pager",
+            "archive",
+            *safe_args,
+        ]
+        env = {
+            **{k: v for k, v in os.environ.items() if k in ("PATH", "SystemRoot", "SYSTEMROOT", "WINDIR")},
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": null_dev,
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_ALLOW_PROTOCOL": "",
+        }
+        timeout = timeout_seconds if timeout_seconds is not None else self._timeout_seconds
+        cap = max_bytes if max_bytes is not None else get_settings().sandbox_max_archive_bytes
+
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=timeout,
+                shell=False,
+                env=env,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise GitRunnerError(f"Git 'archive' timed out after {timeout}s") from exc
+
+        if proc.returncode != 0:
+            raise GitRunnerError(f"Git 'archive' exited with code {proc.returncode}")
+
+        raw_out = proc.stdout or b""
+        if len(raw_out) > cap:
+            raise GitRunnerError(f"Git 'archive' output ({len(raw_out)} bytes) exceeded {cap} byte cap")
+        return raw_out

@@ -1,12 +1,15 @@
 from datetime import datetime, timedelta, timezone
+import logging
 import os
 
 import jwt
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.user import User
+
+logger = logging.getLogger(__name__)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -18,6 +21,31 @@ def require_development_e2e_environment() -> None:
             "E2E tests must run against the development environment "
             f"(expected _AEGIS_ORIG_APP_ENV='development', got {orig_env!r})."
         )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def disable_stray_e2e_rules_preflight(require_development_e2e_environment: None) -> None:
+    """Pre-flight: disable any stray enabled e2e.* rules left by interrupted runs (disable only, never delete)."""
+    db_url = os.environ.get("_AEGIS_ORIG_DATABASE_URL")
+    if not db_url:
+        return
+    engine = create_engine(db_url, pool_pre_ping=True)
+    try:
+        with engine.begin() as conn:
+            res = conn.execute(
+                text(
+                    "UPDATE detection_rules SET enabled = false "
+                    "WHERE rule_id LIKE 'e2e.%' AND enabled = true "
+                    "RETURNING rule_id"
+                )
+            )
+            disabled = [row[0] for row in res.fetchall()]
+        logger.info(
+            "e2e_preflight_disabled_stray_rules",
+            extra={"count": len(disabled), "rule_ids": disabled},
+        )
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture
