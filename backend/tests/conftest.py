@@ -37,6 +37,7 @@ os.environ["QDRANT_URL"] = "http://qdrant:6333"
 os.environ["REMEDIATION_HANDOFF_SIGNING_KEY"] = "test-only-remediation-handoff-signing-key-32-bytes+"
 
 from collections.abc import Generator  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -87,3 +88,15 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _guard_no_sqlite_aegis_test_file() -> Generator[None, None, None]:
+    """Fail loudly if any test creates a stray SQLite file at backend/aegis_test."""
+    stray = Path(__file__).resolve().parents[1] / "aegis_test"
+    yield
+    if stray.exists():
+        raise AssertionError(
+            f"Stray SQLite file created at {stray}; integration tests must use "
+            "tests.integration.conftest._resolve_test_db_url() against PostgreSQL aegis_test."
+        )

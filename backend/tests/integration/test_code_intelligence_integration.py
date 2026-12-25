@@ -27,6 +27,7 @@ def test_fixture_repo_postgres_indexing_and_simple_tsvector_identifier_search(
     indexer = RepositoryIndexer(provider, clock=clock)
 
     repo_id: int | None = None
+    created_repo = False
     try:
         with integration_session_factory() as db:
             existing = db.scalar(select(Repository).where(Repository.name == repo_name))
@@ -35,6 +36,7 @@ def test_fixture_repo_postgres_indexing_and_simple_tsvector_identifier_search(
                 db.add(repo)
                 db.commit()
                 db.refresh(repo)
+                created_repo = True
             else:
                 repo = existing
             repo_id = repo.id
@@ -84,5 +86,6 @@ def test_fixture_repo_postgres_indexing_and_simple_tsvector_identifier_search(
             with integration_session_factory() as db:
                 db.execute(delete(CodeChunk).where(CodeChunk.repository_id == repo_id))
                 db.execute(delete(RepositoryIndexRun).where(RepositoryIndexRun.repository_id == repo_id))
-                db.execute(delete(Repository).where(Repository.id == repo_id))
+                if created_repo:
+                    db.execute(delete(Repository).where(Repository.id == repo_id))
                 db.commit()

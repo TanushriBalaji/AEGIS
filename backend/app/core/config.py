@@ -232,6 +232,25 @@ class Settings(BaseSettings):
     validation_worker_concurrency: int = Field(default=2, gt=0, le=16)
     validation_reconciler_interval_seconds: int = Field(default=60, ge=10, le=3600)
 
+    # Phase 7: GitHub Integration & Pull Request Publishing (disabled cleanly when unset)
+    github_api_base_url: str = Field(default="https://api.github.com", min_length=1)
+    github_app_id: int | None = Field(default=None, gt=0)
+    github_app_private_key: str | None = Field(default=None, repr=False)
+    github_app_private_key_path: str | None = Field(default=None)
+    github_webhook_secret: str | None = Field(default=None, repr=False)
+    github_bot_name: str = Field(default="aegis-bot[bot]", min_length=1)
+    github_bot_email: str = Field(default="aegis-bot[bot]@users.noreply.github.com", min_length=3)
+    github_http_timeout_seconds: float = Field(default=15.0, gt=0.0, le=120.0)
+    github_max_retries: int = Field(default=3, ge=0, le=10)
+    github_webhook_max_body_bytes: int = Field(default=1_048_576, ge=4096, le=10_485_760)
+    publish_allow_warnings: bool = False
+    publish_max_validation_age_hours: int = Field(default=24, ge=1, le=720)
+    publish_authorization_ttl_hours: int = Field(default=24, ge=1, le=168)
+    publish_require_separate_phase5_reviewer: bool = True
+    publish_rate_limit_per_minute: int = Field(default=10, gt=0, le=300)
+    publish_daily_cap_per_user: int = Field(default=20, gt=0, le=1000)
+    publish_branch_prefix: str = Field(default="aegis/fix", min_length=1, max_length=64)
+
     @field_validator(
         "database_url",
         "rabbitmq_url",
@@ -252,6 +271,10 @@ class Settings(BaseSettings):
         "sandbox_allowed_profiles",
         "sandbox_python_profile_image",
         "sandbox_scanner_image",
+        "github_api_base_url",
+        "github_bot_name",
+        "github_bot_email",
+        "publish_branch_prefix",
     )
     @classmethod
     def validate_non_blank(cls, value: str) -> str:
@@ -260,13 +283,26 @@ class Settings(BaseSettings):
             raise ValueError("configuration value must not be empty")
         return cleaned
 
-    @field_validator("openai_api_key")
+    @field_validator(
+        "openai_api_key",
+        "github_app_private_key",
+        "github_app_private_key_path",
+        "github_webhook_secret",
+    )
     @classmethod
     def normalize_optional_openai_key(cls, value: str | None) -> str | None:
         if value is None:
             return None
         cleaned = value.strip()
         return cleaned or None
+
+    @field_validator("github_api_base_url")
+    @classmethod
+    def validate_github_api_base_url(cls, value: str) -> str:
+        cleaned = value.strip().rstrip("/")
+        if not (cleaned.startswith("https://") or cleaned.startswith("http://")):
+            raise ValueError("github_api_base_url must start with http:// or https://")
+        return cleaned
 
     @field_validator("remediation_handoff_signing_key")
     @classmethod
@@ -384,6 +420,12 @@ class Settings(BaseSettings):
             for part in self.sandbox_allowed_profiles.split(",")
             if part.strip()
         )
+
+    @property
+    def is_github_configured(self) -> bool:
+        """True only when GitHub App ID and private key (inline or file path) are configured."""
+        has_key = bool(self.github_app_private_key or self.github_app_private_key_path)
+        return bool(self.github_app_id is not None and has_key)
 
 
 @lru_cache

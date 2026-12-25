@@ -292,6 +292,18 @@ npm run test:e2e
 docker compose exec -T sandbox-worker pytest -m sandbox -v
 ```
 
+### Phase 7: GitHub Integration & Guarded Pull Request Publishing
+
+Phase 7 adds guarded, human-authorized Pull Request publishing over the GitHub Git Database API (`github-worker`, durable RabbitMQ `aegis.github` topology, HMAC-SHA256 webhook verification, reconciliation-first idempotency, separation of duties, and JWT+RBAC REST APIs under `/api/v1/integrations/github`).
+
+- **Architecture:** [docs/architecture/phase-7.md](docs/architecture/phase-7.md)
+- **App Setup & Manual Verification:** [docs/github/app-setup.md](docs/github/app-setup.md)
+- **Publication Workflow:** [docs/github/publication-workflow.md](docs/github/publication-workflow.md)
+- **API Reference:** [docs/api/github.md](docs/api/github.md)
+- **Security & Limitations:** [docs/security/github-integration-security.md](docs/security/github-integration-security.md)
+
+> **Live GitHub Status:** **NOT VERIFIED — requires manual setup and testing by the repository owner.** Automated tests run exclusively against the local Fake GitHub Server; AEGIS never merges or approves PRs automatically.
+
 > **Warning — Live E2E Test Side Effects:**
 > - E2E tests run against the **live development stack** and require `APP_ENV=development` (guarded fail-closed).
 > - Running `pytest -m e2e` generates telemetry events in the development PostgreSQL database (`aegis_db`).
